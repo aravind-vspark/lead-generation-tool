@@ -1,0 +1,50 @@
+# Core CrewAI framework
+crewai>=0.28.8
+crewai_tools==0.1.6
+setuptools
+
+# Data processing
+numpy
+pandas
+google-search-results
+# Environment and configuration
+python-dotenv
+# LLM and LangChain components
+openai
+langchain_openai
+langchain-community
+ # Groq for fast Llama inference
+# For character splitting in knowledge base
+langchai
+langchain-groq
+pydantic
+requests 
+apify-client
+
+
+# Vector Database for Knowledge Base
+# faiss-cpu is for CPU-based machines. Use faiss-gpu if you have a compatible GPU.
+faiss-cpu
+
+
+# Web Scraping and HTTP requests
+# beautifulsoup4
+# python-Wappalyzer
+
+# Email validation
+dnspython
+fuzzywuzzy
+python-Levenshtein
+
+
+
+# FastAPI Backend Requirements
+fastapi
+uvicorn[standard]
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
+pydantic[email]
+bcrypt
+PyJWT
+#uv pip install -r requirements.txt

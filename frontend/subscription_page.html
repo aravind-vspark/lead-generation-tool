@@ -1,0 +1,277 @@
+<!-- Subscription Tier Selection Page -->
+<!-- Add this after login and before dashboard -->
+
+<div id="subscriptionPage" style="display: none;">
+    <div style="min-height: 100vh; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 40px 20px;">
+        
+        <!-- Header -->
+        <div style="text-align: center; margin-bottom: 60px;">
+            <h1 style="color: white; font-size: 48px; margin-bottom: 20px;">Choose Your Plan</h1>
+            <p style="color: rgba(255,255,255,0.9); font-size: 18px;">Lead Generation • ICP Targeting • Sales Automation</p>
+        </div>
+        
+        <!-- Tier Cards Container -->
+        <div style="display: flex; justify-content: center; gap: 40px; max-width: 1200px; margin: 0 auto; flex-wrap: wrap;">
+            
+            <!-- ALPHA TIER CARD -->
+            <div style="background: white; border-radius: 16px; padding: 40px; width: 100%; max-width: 450px; box-shadow: 0 10px 40px rgba(0,0,0,0.1); transition: transform 0.3s;">
+                <div style="text-align: center;">
+                    <h2 style="font-size: 28px; margin-bottom: 10px; color: #333;">ALPHA TIER</h2>
+                    <p style="color: #666; font-size: 14px; margin-bottom: 25px;">Growth Plan</p>
+                    
+                    <div style="background: #f8f9fa; padding: 30px; border-radius: 12px; margin-bottom: 30px;">
+                        <div style="font-size: 48px; font-weight: bold; color: #667eea;">$799</div>
+                        <p style="color: #666; margin-top: 10px;">per month (Billed Monthly)</p>
+                    </div>
+                    
+                    <!-- Features List -->
+                    <div style="text-align: left; margin-bottom: 30px;">
+                        <div style="padding: 12px 0; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Pipeline 1 - Quality Leads</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>5 verified leads per run</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Pipeline 2 - Volume Leads</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>400-500 leads per run</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>50 emails/day batch sending</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>1,500 emails/month limit</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid #e0e0e0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Email analytics</span>
+                        </div>
+                        <div style="padding: 12px 0; display: flex; align-items: center;">
+                            <span style="color: #666; margin-right: 12px;">❌</span>
+                            <span style="color: #999;">Pipeline 3 - Intent-Based (Locked)</span>
+                        </div>
+                    </div>
+                    
+                    <button onclick="selectSubscriptionTier('alpha')" style="width: 100%; padding: 14px; background: #667eea; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; transition: background 0.3s;">
+                        SELECT PLAN
+                    </button>
+                </div>
+            </div>
+            
+            <!-- BETA TIER CARD (Highlighted) -->
+            <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 16px; padding: 40px; width: 100%; max-width: 450px; box-shadow: 0 15px 50px rgba(102, 126, 234, 0.4); position: relative; transform: scale(1.05);">
+                <div style="position: absolute; top: -15px; left: 50%; transform: translateX(-50%); background: #FFD700; color: #333; padding: 6px 16px; border-radius: 20px; font-size: 12px; font-weight: 600;">⭐ MOST POPULAR</div>
+                
+                <div style="text-align: center; color: white;">
+                    <h2 style="font-size: 28px; margin-bottom: 10px;">BETA TIER</h2>
+                    <p style="font-size: 14px; margin-bottom: 25px; opacity: 0.9;">Premium Plan</p>
+                    
+                    <div style="background: rgba(255,255,255,0.15); padding: 30px; border-radius: 12px; margin-bottom: 30px; backdrop-filter: blur(10px);">
+                        <div style="font-size: 48px; font-weight: bold;">$999</div>
+                        <p style="margin-top: 10px; opacity: 0.9;">per month (Billed Monthly)</p>
+                    </div>
+                    
+                    <!-- Features List -->
+                    <div style="text-align: left; margin-bottom: 30px;">
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Pipeline 1 - Quality Leads</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>10 verified leads per run</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Pipeline 2 - Volume Leads</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>400-500 leads per run</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>100 emails/day batch sending</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Pipeline 3 - Intent-Based (LinkedIn)</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>150-250 high-intent leads per run</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>3,000 emails/month limit</span>
+                        </div>
+                        <div style="padding: 12px 0; border-bottom: 1px solid rgba(255,255,255,0.2); display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Advanced analytics & insights</span>
+                        </div>
+                        <div style="padding: 12px 0; display: flex; align-items: center;">
+                            <span style="color: #4CAF50; font-weight: bold; margin-right: 12px;">✅</span>
+                            <span>Priority support</span>
+                        </div>
+                    </div>
+                    
+                    <button onclick="selectSubscriptionTier('beta')" style="width: 100%; padding: 14px; background: white; color: #667eea; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; transition: all 0.3s;">
+                        SELECT PLAN
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Footer -->
+        <div style="text-align: center; margin-top: 60px; color: rgba(255,255,255,0.8);">
+            <p>💡 Have questions? Contact sales@vspark.ai</p>
+        </div>
+    </div>
+    
+    <!-- Payment Modal (Hidden) -->
+    <div id="paymentModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 1000; display: flex; align-items: center; justify-content: center;">
+        <div style="background: white; border-radius: 16px; padding: 40px; max-width: 500px; width: 90%;">
+            <h2 style="margin-bottom: 10px;">Complete Your Subscription</h2>
+            <p id="tierDisplay" style="color: #666; margin-bottom: 30px;">Plan: Loading...</p>
+            
+            <div style="background: #f8f9fa; padding: 20px; border-radius: 8px; margin-bottom: 25px;">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+                    <span>Plan Price:</span>
+                    <span id="priceDisplay" style="font-weight: 600;">$799</span>
+                </div>
+                <div style="display: flex; justify-content: space-between; padding-top: 10px; border-top: 1px solid #e0e0e0;">
+                    <span style="font-weight: 600;">Total:</span>
+                    <span id="totalDisplay" style="font-weight: 600; font-size: 18px;">$799</span>
+                </div>
+            </div>
+            
+            <label style="display: block; margin-bottom: 15px;">
+                <span style="display: block; margin-bottom: 5px; font-weight: 500;">Card Number</span>
+                <input id="cardNumber" type="text" placeholder="4242 4242 4242 4242" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box;" value="4242 4242 4242 4242">
+            </label>
+            
+            <label style="display: block; margin-bottom: 15px;">
+                <span style="display: block; margin-bottom: 5px; font-weight: 500;">Full Name</span>
+                <input id="cardName" type="text" placeholder="John Doe" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box;">
+            </label>
+            
+            <div style="display: flex; gap: 15px; margin-bottom: 20px;">
+                <label style="flex: 1;">
+                    <span style="display: block; margin-bottom: 5px; font-weight: 500;">Expiry</span>
+                    <input id="cardExpiry" type="text" placeholder="MM/YY" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box;" value="12/25">
+                </label>
+                <label style="flex: 1;">
+                    <span style="display: block; margin-bottom: 5px; font-weight: 500;">CVV</span>
+                    <input id="cardCVV" type="text" placeholder="123" style="width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 8px; box-sizing: border-box;" value="123">
+                </label>
+            </div>
+            
+            <label style="display: flex; align-items: center; margin-bottom: 20px;">
+                <input type="checkbox" checked style="margin-right: 10px;">
+                <span>Agree to Terms & Conditions</span>
+            </label>
+            
+            <label style="display: flex; align-items: center; margin-bottom: 20px;">
+                <input type="checkbox" checked style="margin-right: 10px;">
+                <span>Auto-renew subscription monthly</span>
+            </label>
+            
+            <button onclick="completePayment()" style="width: 100%; padding: 12px; background: #667eea; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; margin-bottom: 10px;">
+                CONTINUE TO DASHBOARD
+            </button>
+            
+            <button onclick="closePaymentModal()" style="width: 100%; padding: 12px; background: #f0f0f0; color: #333; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;">
+                CANCEL
+            </button>
+            
+            <p style="text-align: center; color: #999; font-size: 12px; margin-top: 20px;">
+                🔒 Secure payment • Encrypted • No charges until confirmed
+            </p>
+        </div>
+    </div>
+</div>
+
+<script>
+let selectedTier = null;
+
+function selectSubscriptionTier(tier) {
+    selectedTier = tier;
+    const tierConfig = {
+        'alpha': {
+            name: 'ALPHA TIER',
+            price: 799,
+            monthly_limit: 1500,
+            daily_batch: 50
+        },
+        'beta': {
+            name: 'BETA TIER',
+            price: 999,
+            monthly_limit: 3000,
+            daily_batch: 100
+        }
+    };
+    
+    const config = tierConfig[tier];
+    
+    // Show payment modal
+    document.getElementById('paymentModal').style.display = 'flex';
+    document.getElementById('tierDisplay').innerHTML = `Plan: <strong>${config.name}</strong><br>
+        Monthly Limit: ${config.monthly_limit} emails | Daily Batch: ${config.daily_batch} emails`;
+    document.getElementById('priceDisplay').innerHTML = `$${config.price}`;
+    document.getElementById('totalDisplay').innerHTML = `$${config.price}`;
+}
+
+function closePaymentModal() {
+    document.getElementById('paymentModal').style.display = 'none';
+}
+
+async function completePayment() {
+    const cardName = document.getElementById('cardName').value;
+    
+    if (!cardName) {
+        showToast('Please enter your name', 'error');
+        return;
+    }
+    
+    // Mock payment processing
+    showToast('Processing payment...', 'info');
+    
+    try {
+        const response = await apiRequest('/subscribe', {
+            method: 'POST',
+            body: JSON.stringify({
+                subscription_tier: selectedTier,
+                card_last_four: '4242',
+                cardholder_name: cardName
+            })
+        });
+        
+        if (response.status === 'success') {
+            // Save subscription info to localStorage
+            localStorage.setItem('subscriptionTier', selectedTier);
+            localStorage.setItem('subscriptionData', JSON.stringify(response));
+            
+            showToast(`Successfully subscribed to ${selectedTier.toUpperCase()} tier!`, 'success');
+            
+            // Close payment modal and subscription page
+            closePaymentModal();
+            document.getElementById('subscriptionPage').style.display = 'none';
+            
+            // Show dashboard
+            setTimeout(() => showDashboard(), 1000);
+        } else {
+            showToast('Payment failed. Please try again.', 'error');
+        }
+    } catch (error) {
+        showToast('Error processing payment', 'error');
+    }
+}
+</script>

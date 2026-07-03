@@ -1,0 +1,1122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Autonomous Lead Generation - AI-Powered B2B Outreach</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <!-- Loading Spinner -->
+    <div id="loadingSpinner" class="loading-spinner" style="display: none;">
+        <div class="spinner"></div>
+        <p>Processing...</p>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <!-- Login Page -->
+    <div id="loginPage" class="auth-page">
+        <div class="auth-container">
+            <div class="auth-header">
+                <i class="fas fa-rocket"></i>
+                <h1>Autonomous Lead Generation</h1>
+                <p>AI-Powered B2B Outreach Platform</p>
+            </div>
+            
+            <div class="auth-form">
+                <h2>Welcome Back</h2>
+                <form id="loginForm">
+                    <div class="form-group">
+                        <label for="loginEmail">
+                            <i class="fas fa-envelope"></i> Email
+                        </label>
+                        <input type="email" id="loginEmail" required placeholder="your.email@company.com">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="loginPassword">
+                            <i class="fas fa-lock"></i> Password
+                        </label>
+                        <input type="password" id="loginPassword" required placeholder="Enter your password">
+                    </div>
+                    
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-sign-in-alt"></i> Sign In
+                    </button>
+                </form>
+                
+                <div class="auth-footer">
+                    <p>Don't have an account? 
+                        <a href="#" id="showRegisterLink">Register here</a>
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Registration Page -->
+    <div id="registerPage" class="auth-page" style="display: none;">
+        <div class="auth-container">
+            <div class="auth-header">
+                <i class="fas fa-rocket"></i>
+                <h1>Autonomous Lead Generation</h1>
+                <p>Join the Future of B2B Outreach</p>
+            </div>
+            
+            <div class="auth-form">
+                <h2>Create Account</h2>
+                <form id="registerForm">
+                    <div class="form-group">
+                        <label for="registerFullName">
+                            <i class="fas fa-user"></i> Full Name
+                        </label>
+                        <input type="text" id="registerFullName" required placeholder="John Smith">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="registerEmail">
+                            <i class="fas fa-envelope"></i> Email
+                        </label>
+                        <input type="email" id="registerEmail" required placeholder="your.email@company.com">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="registerCompany">
+                            <i class="fas fa-building"></i> Company (Optional)
+                        </label>
+                        <input type="text" id="registerCompany" placeholder="Your Company Inc.">
+                    </div>
+                    
+                    <div class="form-group">
+                        <label for="registerPassword">
+                            <i class="fas fa-lock"></i> Password
+                        </label>
+                        <input type="password" id="registerPassword" required placeholder="Min. 8 characters">
+                        <small>Must be at least 8 characters long</small>
+                    </div>
+                    
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-user-plus"></i> Create Account
+                    </button>
+                </form>
+                
+                <div class="auth-footer">
+                    <p>Already have an account? 
+                        <a href="#" id="showLoginLink">Sign in here</a>
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Subscription Page -->
+    <div id="subscriptionPage" style="display: none;">
+        <div style="min-height: 100vh; background: linear-gradient(135deg, var(--bg-dark) 0%, var(--bg-darker) 100%); padding: 60px 20px;">
+            
+            <!-- Header -->
+            <div style="text-align: center; margin-bottom: 80px;">
+                <h1 style="color: var(--accent-yellow); font-size: 52px; margin-bottom: 20px; font-weight: 700;">Choose Your Plan</h1>
+                <p style="color: var(--text-secondary); font-size: 18px; max-width: 600px; margin: 0 auto;">
+                    <i class="fas fa-check-circle"></i> Verified Leads
+                    <span style="margin: 0 15px;">•</span>
+                    <i class="fas fa-layer-group"></i> Volume Leads
+                    <span style="margin: 0 15px;">•</span>
+                    <i class="fas fa-lightbulb"></i> Intent Discovery
+                </p>
+            </div>
+            
+            <!-- Tier Cards Container -->
+            <div style="display: flex; justify-content: center; gap: 40px; max-width: 1200px; margin: 0 auto; flex-wrap: wrap;">
+                
+                <!-- ALPHA TIER CARD -->
+                <div style="background: var(--bg-card); border: 2px solid var(--primary-green-light); border-radius: 16px; padding: 45px 35px; width: 100%; max-width: 420px; box-shadow: 0 10px 40px rgba(0,0,0,0.3); transition: all 0.3s ease;">
+                    <div style="text-align: center;">
+                        <div style="background: rgba(27, 77, 62, 0.3); padding: 12px 20px; border-radius: 8px; display: inline-block; margin-bottom: 20px;">
+                            <span style="color: var(--primary-green-light); font-size: 13px; font-weight: 600; text-transform: uppercase;">Growth Plan</span>
+                        </div>
+                        <h2 style="font-size: 32px; margin-bottom: 10px; color: var(--accent-yellow); font-weight: 700;">ALPHA TIER</h2>
+                        
+                        <div style="background: rgba(255, 182, 39, 0.1); border: 1px solid rgba(255, 182, 39, 0.2); padding: 30px; border-radius: 12px; margin-bottom: 35px;">
+                            <div style="font-size: 56px; font-weight: 700; color: var(--accent-yellow);">$799</div>
+                            <p style="color: var(--text-secondary); margin-top: 10px; font-size: 14px;">per month • Billed Monthly</p>
+                        </div>
+                        
+                        <!-- Features List -->
+                        <div style="text-align: left; margin-bottom: 35px; border-top: 1px solid rgba(255,182,39,0.1); border-bottom: 1px solid rgba(255,182,39,0.1); padding: 25px 0;">
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-yellow); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Pipeline 1 - Quality Leads</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">5 verified leads per run</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-yellow); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Pipeline 2 - Volume Leads</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">400-500 leads per run</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-yellow); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Daily Batch Sending</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">50 emails per day</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-yellow); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Monthly Email Limit</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">1,500 emails/month</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start; opacity: 0.5;">
+                                <span style="color: var(--text-muted); font-weight: bold; margin-right: 14px; font-size: 18px;">✕</span>
+                                <div>
+                                    <div style="color: var(--text-secondary); font-weight: 600; margin-bottom: 2px;">Pipeline 3 - Intent Discovery</div>
+                                    <div style="color: var(--text-muted); font-size: 13px;">Upgrade to BETA to unlock</div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <button onclick="selectSubscriptionTier('alpha')" style="width: 100%; padding: 14px; background: var(--primary-green); color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; transition: all 0.3s ease;">
+                            SELECT ALPHA PLAN
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- BETA TIER CARD (Highlighted) -->
+                <div style="background: var(--bg-card); border: 3px solid var(--accent-orange); border-radius: 16px; padding: 45px 35px; width: 100%; max-width: 420px; box-shadow: 0 20px 60px rgba(255, 107, 53, 0.3); position: relative;">
+                    <div style="position: absolute; top: -16px; left: 50%; transform: translateX(-50%); background: var(--accent-orange); color: var(--bg-dark); padding: 8px 24px; border-radius: 20px; font-size: 12px; font-weight: 700; text-transform: uppercase;">⭐ MOST POPULAR</div>
+                    
+                    <div style="text-align: center;">
+                        <div style="background: rgba(255, 107, 53, 0.15); padding: 12px 20px; border-radius: 8px; display: inline-block; margin-bottom: 20px;">
+                            <span style="color: var(--accent-orange); font-size: 13px; font-weight: 600; text-transform: uppercase;">Premium Plan</span>
+                        </div>
+                        <h2 style="font-size: 32px; margin-bottom: 10px; color: var(--accent-orange); font-weight: 700;">BETA TIER</h2>
+                        
+                        <div style="background: rgba(255, 107, 53, 0.15); border: 1px solid rgba(255, 107, 53, 0.3); padding: 30px; border-radius: 12px; margin-bottom: 35px;">
+                            <div style="font-size: 56px; font-weight: 700; color: var(--accent-orange);">$999</div>
+                            <p style="color: var(--text-secondary); margin-top: 10px; font-size: 14px;">per month • Billed Monthly</p>
+                        </div>
+                        
+                        <!-- Features List -->
+                        <div style="text-align: left; margin-bottom: 35px; border-top: 1px solid rgba(255,107,53,0.2); border-bottom: 1px solid rgba(255,107,53,0.2); padding: 25px 0;">
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-orange); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Pipeline 1 - Quality Leads</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">10 verified leads per run</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-orange); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Pipeline 2 - Volume Leads</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">400-500 leads per run</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-orange); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Pipeline 3 - Intent Discovery</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">150-250 high-intent leads per run</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-orange); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Daily Batch Sending</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">100 emails per day</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-orange); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Monthly Email Limit</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">3,000 emails/month</div>
+                                </div>
+                            </div>
+                            <div style="padding: 14px 0; display: flex; align-items: flex-start;">
+                                <span style="color: var(--accent-orange); font-weight: bold; margin-right: 14px; font-size: 18px;">✓</span>
+                                <div>
+                                    <div style="color: var(--text-primary); font-weight: 600; margin-bottom: 2px;">Priority Support</div>
+                                    <div style="color: var(--text-secondary); font-size: 13px;">24/7 dedicated support</div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <button onclick="selectSubscriptionTier('beta')" style="width: 100%; padding: 14px; background: var(--accent-orange); color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer; transition: all 0.3s ease;">
+                            SELECT BETA PLAN
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Payment Modal -->
+        <div id="paymentModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.8); z-index: 1000; align-items: center; justify-content: center; backdrop-filter: blur(4px); flex-direction: column; overflow-y: auto; padding: 20px;">
+            <div style="background: var(--bg-card); border-radius: 12px; padding: 20px 18px; max-width: 420px; width: 100%; box-shadow: 0 25px 80px rgba(0,0,0,0.5); border: 1px solid rgba(255,107,53,0.3); position: relative; margin: auto;">
+                <!-- Close Button -->
+                <button onclick="closePaymentModal()" style="position: absolute; top: 12px; right: 12px; background: transparent; border: none; color: var(--text-secondary); font-size: 22px; cursor: pointer; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; transition: color 0.3s ease;">
+                    ✕
+                </button>
+                
+                <!-- Header -->
+                <h2 style="color: var(--accent-yellow); font-size: 20px; font-weight: 700; margin-bottom: 2px;">Complete Your Subscription</h2>
+                <p id="tierDisplay" style="color: var(--text-secondary); margin-bottom: 14px; font-size: 12px;">Plan: Loading...</p>
+                
+                <!-- Price Summary -->
+                <div style="background: linear-gradient(135deg, rgba(255,107,53,0.1) 0%, rgba(255,107,53,0.05) 100%); border: 1px solid rgba(255,107,53,0.3); padding: 12px; border-radius: 6px; margin-bottom: 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <span style="color: var(--text-secondary); font-size: 12px;">Monthly Plan:</span>
+                        <span id="priceDisplay" style="color: var(--accent-yellow); font-weight: 700; font-size: 16px;">$799</span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px solid rgba(255,107,53,0.3);">
+                        <span style="color: var(--text-primary); font-weight: 600; font-size: 12px;">Total Due:</span>
+                        <span id="totalDisplay" style="color: var(--accent-orange); font-weight: 700; font-size: 18px;">$799</span>
+                    </div>
+                </div>
+                
+                <!-- Form Section -->
+                <div style="margin-bottom: 14px;">
+                    <label style="display: block; margin-bottom: 10px;">
+                        <span style="display: block; margin-bottom: 4px; color: var(--text-primary); font-weight: 600; font-size: 11px;">CARD NUMBER</span>
+                        <input id="cardNumber" type="text" placeholder="4242 4242 4242 4242" style="width: 100%; padding: 8px 10px; background: var(--bg-darker); border: 1px solid rgba(255,107,53,0.2); border-radius: 5px; box-sizing: border-box; color: var(--text-primary); font-size: 12px; transition: border-color 0.3s ease;" value="4242 4242 4242 4242">
+                    </label>
+                    
+                    <label style="display: block; margin-bottom: 10px;">
+                        <span style="display: block; margin-bottom: 4px; color: var(--text-primary); font-weight: 600; font-size: 11px;">FULL NAME</span>
+                        <input id="cardName" type="text" placeholder="John Doe" style="width: 100%; padding: 8px 10px; background: var(--bg-darker); border: 1px solid rgba(255,107,53,0.2); border-radius: 5px; box-sizing: border-box; color: var(--text-primary); font-size: 12px; transition: border-color 0.3s ease;">
+                    </label>
+                    
+                    <div style="display: flex; gap: 8px;">
+                        <label style="flex: 1;">
+                            <span style="display: block; margin-bottom: 4px; color: var(--text-primary); font-weight: 600; font-size: 11px;">EXPIRY</span>
+                            <input id="cardExpiry" type="text" placeholder="12/25" style="width: 100%; padding: 8px 10px; background: var(--bg-darker); border: 1px solid rgba(255,107,53,0.2); border-radius: 5px; box-sizing: border-box; color: var(--text-primary); font-size: 12px; transition: border-color 0.3s ease;" value="12/25">
+                        </label>
+                        <label style="flex: 1;">
+                            <span style="display: block; margin-bottom: 4px; color: var(--text-primary); font-weight: 600; font-size: 11px;">CVV</span>
+                            <input id="cardCVV" type="text" placeholder="123" style="width: 100%; padding: 8px 10px; background: var(--bg-darker); border: 1px solid rgba(255,107,53,0.2); border-radius: 5px; box-sizing: border-box; color: var(--text-primary); font-size: 12px; transition: border-color 0.3s ease;" value="123">
+                        </label>
+                    </div>
+                </div>
+                
+                <!-- Security Note -->
+                <div style="background: rgba(27, 77, 62, 0.15); border-left: 3px solid var(--primary-green); padding: 8px 10px; border-radius: 4px; margin-bottom: 12px;">
+                    <p style="color: var(--text-secondary); font-size: 10px; margin: 0;">🔒 Secure & Encrypted</p>
+                </div>
+                
+                <!-- Action Buttons -->
+                <button onclick="completePayment()" style="width: 100%; padding: 10px; background: var(--accent-orange); color: white; border: none; border-radius: 5px; font-weight: 700; font-size: 13px; cursor: pointer; margin-bottom: 8px; transition: all 0.3s ease;">
+                    ACTIVATE PLAN
+                </button>
+                
+                <button onclick="closePaymentModal()" style="width: 100%; padding: 10px; background: rgba(255,107,53,0.1); color: var(--accent-orange); border: 1px solid rgba(255,107,53,0.2); border-radius: 5px; font-weight: 600; font-size: 13px; cursor: pointer; transition: all 0.3s ease;">
+                    CANCEL
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Dashboard -->
+    <div id="mainDashboard" style="display: none;">
+        <!-- Navigation -->
+        <nav class="navbar">
+            <div class="nav-brand">
+                <i class="fas fa-rocket"></i>
+                <span>Lead Generation AI</span>
+            </div>
+            <div class="nav-menu">
+                <a href="#" class="nav-link active" data-page="dashboard">
+                    <i class="fas fa-home"></i> Dashboard
+                </a>
+                <a href="#" class="nav-link" data-page="campaigns">
+                    <i class="fas fa-bullhorn"></i> Campaigns
+                </a>
+                <a href="#" class="nav-link" data-page="emailDrafts">
+                    <i class="fas fa-envelope-open-text"></i> Email Drafts
+                </a>
+                <a href="#" class="nav-link" data-page="autonomous">
+                    <i class="fas fa-route"></i> Autopilot
+                </a>
+                <a href="#" class="nav-link" data-page="leads">
+                    <i class="fas fa-users"></i> Leads
+                </a>
+                <a href="#" class="nav-link" data-page="generate">
+                    <i class="fas fa-magic"></i> Generate Leads
+                </a>
+                <a href="#" class="nav-link" data-page="settings">
+                    <i class="fas fa-cog"></i> Settings
+                </a>
+            </div>
+            <div class="nav-user">
+                <span id="userEmail" class="user-email"></span>
+                <button id="logoutBtn" class="btn btn-secondary">
+                    <i class="fas fa-sign-out-alt"></i> Logout
+                </button>
+            </div>
+        </nav>
+
+        <!-- Dashboard Page -->
+        <div id="dashboardPage" class="page-content">
+            <div class="page-header">
+                <h1><i class="fas fa-chart-line"></i> Dashboard Overview</h1>
+                <p>Monitor your lead generation performance</p>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-icon blue">
+                        <i class="fas fa-users"></i>
+                    </div>
+                    <div class="stat-content">
+                        <h3 id="statTotalLeads">0</h3>
+                        <p>Total Leads</p>
+                    </div>
+                </div>
+
+                <div class="stat-card">
+                    <div class="stat-icon green">
+                        <i class="fas fa-check-circle"></i>
+                    </div>
+                    <div class="stat-content">
+                        <h3 id="statVerifiedLeads">0</h3>
+                        <p>Verified Leads</p>
+                    </div>
+                </div>
+
+                <div class="stat-card">
+                    <div class="stat-icon orange">
+                        <i class="fas fa-fire"></i>
+                    </div>
+                    <div class="stat-content">
+                        <h3 id="statHotLeads">0</h3>
+                        <p>Hot Leads</p>
+                    </div>
+                </div>
+
+                <div class="stat-card">
+                    <div class="stat-icon purple">
+                        <i class="fas fa-bullhorn"></i>
+                    </div>
+                    <div class="stat-content">
+                        <h3 id="statCampaigns">0</h3>
+                        <p>Campaigns</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="dashboard-actions">
+                <button class="btn btn-primary btn-lg" onclick="showPage('generate')">
+                    <i class="fas fa-magic"></i> Generate New Leads
+                </button>
+                <button class="btn btn-secondary btn-lg" onclick="checkResponses()">
+                    <i class="fas fa-envelope-open"></i> Check Email Responses
+                </button>
+            </div>
+        </div>
+
+        <!-- Generate Leads Page -->
+        <div id="generatePage" class="page-content" style="display: none;">
+            <div class="page-header">
+                <h1><i class="fas fa-magic"></i> Generate Leads</h1>
+                <p>Choose your pipeline strategy</p>
+            </div>
+
+            <!-- Pipeline Selection Tabs -->
+            <div class="pipeline-selector-tabs">
+                <button class="pipeline-selector-tab active" data-pipeline="verified" onclick="switchPipelineTab('verified')">
+                    <i class="fas fa-check-circle"></i>
+                    <div class="tab-title">Verified Leads</div>
+                    <small>Pipeline 1 - Quality (5-10 leads)</small>
+                </button>
+                <button class="pipeline-selector-tab" data-pipeline="volume" onclick="switchPipelineTab('volume')">
+                    <i class="fas fa-layer-group"></i>
+                    <div class="tab-title">Volume Leads</div>
+                    <small>Pipeline 2 - Volume (50-500 leads)</small>
+                </button>
+                <button class="pipeline-selector-tab" data-pipeline="intent" onclick="switchPipelineTab('intent')">
+                    <i class="fas fa-lightbulb"></i>
+                    <div class="tab-title">Intent Leads</div>
+                    <small>Pipeline 3 - Intent Discovery</small>
+                </button>
+            </div>
+
+            <!-- Pipeline 1: Verified Leads -->
+            <div id="pipeline1Content" class="pipeline-content active">
+                <div class="pipeline-description">
+                    <h3>🎯 Pipeline 1: Verified Leads (Quality-First)</h3>
+                    <p>High-quality, verified decision makers with confirmed emails. Best for targeted outreach.</p>
+                    <div class="pipeline-features">
+                        <span class="feature-badge">✓ Email Verification</span>
+                        <span class="feature-badge">✓ Confidence Scoring</span>
+                        <span class="feature-badge">✓ Tier-Based Quality</span>
+                    </div>
+                </div>
+
+                <form id="pipeline1Form" class="pipeline-form">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p1Topic"><i class="fas fa-bullseye"></i> Industry/Topic</label>
+                            <input type="text" id="p1Topic" required placeholder="AI-powered sales automation">
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p1Domains"><i class="fas fa-industry"></i> Industries</label>
+                            <input type="text" id="p1Domains" required placeholder="SaaS, Technology, Manufacturing">
+                        </div>
+                        <div class="form-group">
+                            <label for="p1Locations"><i class="fas fa-map-marker-alt"></i> Locations</label>
+                            <input type="text" id="p1Locations" required placeholder="United States, Canada">
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p1Titles"><i class="fas fa-user-tie"></i> Job Titles</label>
+                            <textarea id="p1Titles" rows="3" required placeholder="CEO, VP Sales, CTO"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="p1NumCompanies"><i class="fas fa-hashtag"></i> Companies (5-10)</label>
+                            <input type="number" id="p1NumCompanies" min="1" max="10" value="5" required>
+                        </div>
+                    </div>
+                    
+                    <button type="submit" class="btn btn-primary btn-lg pipeline-submit-btn">
+                        <i class="fas fa-rocket"></i> Run Pipeline 1 Verified
+                    </button>
+                </form>
+            </div>
+
+            <!-- Pipeline 2: Volume Leads -->
+            <div id="pipeline2Content" class="pipeline-content">
+                <div class="pipeline-description">
+                    <h3>📊 Pipeline 2: Volume Leads (Apollo Direct)</h3>
+                    <p>High-volume lead generation using Apollo API. Ideal for batch email campaigns.</p>
+                    <div class="pipeline-features">
+                        <span class="feature-badge">✓ 50-500 Leads</span>
+                        <span class="feature-badge">✓ Batch Queue</span>
+                        <span class="feature-badge">✓ Daily Sending</span>
+                    </div>
+                </div>
+
+                <form id="pipeline2Form" class="pipeline-form">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p2Topic"><i class="fas fa-bullseye"></i> Topic (Optional)</label>
+                            <input type="text" id="p2Topic" placeholder="AI automation, Sales optimization...">
+                            <small style="color: var(--text-muted); font-size: 11px;">Optional: Adds context to your search</small>
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p2Domains"><i class="fas fa-industry"></i> Industries</label>
+                            <input type="text" id="p2Domains" required placeholder="Real Estate, Healthcare, Finance">
+                        </div>
+                        <div class="form-group">
+                            <label for="p2Locations"><i class="fas fa-map-marker-alt"></i> Locations</label>
+                            <input type="text" id="p2Locations" required placeholder="United States">
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p2Titles"><i class="fas fa-user-tie"></i> Job Titles</label>
+                            <input type="text" id="p2Titles" required placeholder="Director, Manager, VP">
+                        </div>
+                        <div class="form-group">
+                            <label for="p2NumLeads"><i class="fas fa-hashtag"></i> Leads (50-500)</label>
+                            <input type="number" id="p2NumLeads" min="50" max="500" value="100" required>
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="checkbox-label" for="p2VerifyIntent">
+                                <input type="checkbox" id="p2VerifyIntent">
+                                Verify buying intent before email enrichment
+                            </label>
+                            <small style="color: var(--text-muted); font-size: 11px;">Uses extra search/API checks but reduces wasted Apollo enrichment credits.</small>
+                        </div>
+                    </div>
+                    
+                    <button type="submit" class="btn btn-primary btn-lg pipeline-submit-btn">
+                        <i class="fas fa-rocket"></i> Run Pipeline 2 Volume
+                    </button>
+                </form>
+            </div>
+
+            <!-- Pipeline 3: Intent Leads -->
+            <div id="pipeline3Content" class="pipeline-content">
+                <div class="pipeline-description">
+                    <h3>💡 Pipeline 3: Intent Discovery (Apify + SerpAPI)</h3>
+                    <p>Find leads actively engaging with your topic on LinkedIn. High buying intent.</p>
+                    <div class="pipeline-features">
+                        <span class="feature-badge">✓ LinkedIn Posts</span>
+                        <span class="feature-badge">✓ Engagement Tracking</span>
+                        <span class="feature-badge">✓ Intent Scoring</span>
+                    </div>
+                    <div class="cost-warning">
+                        <i class="fas fa-info-circle"></i> <strong>Note:</strong> Requires BETA tier subscription. Uses Apify credits first, then SerpAPI fallback when Apify is unavailable or returns no usable leads.
+                    </div>
+                </div>
+
+                <form id="pipeline3Form" class="pipeline-form">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p3Topic"><i class="fas fa-bullseye"></i> Topic/Pain Point</label>
+                            <input type="text" id="p3Topic" required placeholder="frustrated with CRM integration">
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p3Domains"><i class="fas fa-industry"></i> Industries</label>
+                            <input type="text" id="p3Domains" required placeholder="Technology, SaaS">
+                        </div>
+                        <div class="form-group">
+                            <label for="p3Locations"><i class="fas fa-map-marker-alt"></i> Locations</label>
+                            <input type="text" id="p3Locations" required placeholder="United States, India">
+                        </div>
+                    </div>
+                    
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="p3Titles"><i class="fas fa-user-tie"></i> Job Titles</label>
+                            <input type="text" id="p3Titles" required placeholder="CEO, Founder, CTO">
+                        </div>
+                        <div class="form-group">
+                            <label for="p3NumLeads"><i class="fas fa-hashtag"></i> Max Leads (Optional)</label>
+                            <input type="number" id="p3NumLeads" min="10" max="100" placeholder="50">
+                            <small style="color: var(--text-muted); font-size: 11px;">Optional: Limit results for cost control</small>
+                        </div>
+                    </div>
+                    
+                    <button type="submit" class="btn btn-primary btn-lg pipeline-submit-btn">
+                        <i class="fas fa-rocket"></i> Run Pipeline 3 Intent
+                    </button>
+                </form>
+            </div>
+
+            <!-- Pipeline Status & Results Section -->
+            <div id="pipelineStatusSection" style="display: none; margin-top: 40px;">
+                <div class="pipeline-status-card">
+                    <div class="status-header">
+                        <h3><i class="fas fa-tasks"></i> Pipeline Status</h3>
+                        <span id="statusBadge" class="status-badge running">Running</span>
+                    </div>
+                    
+                    <div class="progress-bar-container">
+                        <div id="progressBar" class="progress-bar" style="width: 0%"></div>
+                    </div>
+                    
+                    <div class="status-details">
+                        <p id="statusMessage">Initializing...</p>
+                        <small id="statusJobId">Job ID: -</small>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Table Section -->
+            <div id="pipelineResultsSection" style="display: none; margin-top: 40px;">
+                <div class="results-header">
+                    <h2><i class="fas fa-table"></i> Results</h2>
+                    <div class="results-actions">
+                        <button onclick="generateEmailDrafts()" class="btn btn-primary" id="generateDraftsBtn">
+                            <i class="fas fa-envelope-open-text"></i> Generate Email Drafts
+                        </button>
+                        <button onclick="launchAutonomousWorkflow()" class="btn btn-secondary" id="launchAutopilotBtn">
+                            <i class="fas fa-route"></i> Launch Autopilot
+                        </button>
+                        <button onclick="downloadResultsCSV()" class="btn btn-secondary">
+                            <i class="fas fa-download"></i> Download CSV
+                        </button>
+                        <button onclick="viewResultsModal()" class="btn btn-secondary">
+                            <i class="fas fa-eye"></i> View Details
+                        </button>
+                    </div>
+                </div>
+
+                <div class="results-summary">
+                    <div class="summary-stat">
+                        <span class="stat-value" id="resultsTotalLeads">0</span>
+                        <span class="stat-label">Total Leads</span>
+                    </div>
+                    <div class="summary-stat">
+                        <span class="stat-value" id="resultsWithEmail">0</span>
+                        <span class="stat-label">With Email</span>
+                    </div>
+                    <div class="summary-stat" id="avgScoreStat">
+                        <span class="stat-value" id="resultsAvgScore">0</span>
+                        <span class="stat-label">Avg Revenue Score</span>
+                    </div>
+                    <div class="summary-stat">
+                        <span class="stat-value" id="resultsHotHigh">0</span>
+                        <span class="stat-label">Hot / High</span>
+                    </div>
+                </div>
+
+                <div id="revenueIntelligencePanel" class="revenue-intelligence-panel" style="display: none;">
+                    <div class="ri-panel-header">
+                        <h3><i class="fas fa-chart-line"></i> Revenue Intelligence</h3>
+                        <span id="riPipelineBadge" class="ri-pipeline-badge">Pipeline</span>
+                    </div>
+                    <div id="riActionBreakdown" class="ri-breakdown"></div>
+                    <div id="riTopLeads" class="ri-top-leads"></div>
+                </div>
+
+                <div id="autonomousLaunchPanel" class="autonomous-launch-panel">
+                    <div class="autonomous-option-row">
+                        <label class="toggle-line">
+                            <input type="checkbox" id="autopilotRequireApproval" checked onchange="syncAutopilotOptions()">
+                            <span>Human approval before send</span>
+                        </label>
+                        <label class="toggle-line">
+                            <input type="checkbox" id="autopilotAutoSend" onchange="syncAutopilotOptions()">
+                            <span>Auto-send email</span>
+                        </label>
+                        <label class="toggle-line">
+                            <input type="checkbox" id="autopilotVoiceEnabled">
+                            <span>Voice assistant for warm leads only</span>
+                        </label>
+                    </div>
+                    <div id="autopilotLaunchSummary" class="autonomous-launch-summary">
+                        Drafts will be generated, held for review, then tracked through replies, voice eligibility, meetings, CRM, and learning.
+                    </div>
+                </div>
+
+                <div class="table-container">
+                    <table id="resultsTable" class="results-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Title</th>
+                                <th>Company</th>
+                                <th>Email</th>
+                                <th>LinkedIn</th>
+                                <th class="score-column">Revenue</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="resultsTableBody">
+                            <!-- Results will be populated here -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Campaigns Page -->
+        <div id="campaignsPage" class="page-content" style="display: none;">
+            <div class="page-header">
+                <h1><i class="fas fa-bullhorn"></i> Campaigns</h1>
+                <p>Manage your lead generation campaigns</p>
+            </div>
+
+            <div id="campaignsList" class="campaigns-list">
+                <!-- Campaigns will be loaded here -->
+            </div>
+        </div>
+
+        <!-- Email Drafts Page -->
+        <div id="emailDraftsPage" class="page-content" style="display: none;">
+            <div class="page-header">
+                <h1><i class="fas fa-envelope-open-text"></i> Email Drafts</h1>
+                <p>Review, edit, and send personalized outreach emails generated from any pipeline</p>
+            </div>
+
+            <!-- Batch Selector -->
+            <div class="drafts-controls" style="display:flex; gap:12px; align-items:center; margin-bottom:24px; flex-wrap:wrap;">
+                <label for="draftBatchSelect" style="font-weight:600;"><i class="fas fa-folder-open"></i> Batch:</label>
+                <select id="draftBatchSelect" style="padding:8px 14px; border-radius:8px; border:1px solid var(--border-color,#333); background:var(--card-bg,#1a1a2e); color:var(--text-primary,#e0e0e0); min-width:240px; font-size:14px;">
+                    <option value="">Loading batches...</option>
+                </select>
+                <button onclick="loadDraftBatch()" class="btn btn-secondary" style="margin-left:4px;">
+                    <i class="fas fa-sync-alt"></i> Refresh
+                </button>
+                <button onclick="sendAllVisibleDrafts()" class="btn btn-primary" id="sendAllBtn" style="margin-left:auto;" disabled>
+                    <i class="fas fa-paper-plane"></i> Send All Drafts
+                </button>
+            </div>
+
+            <!-- Stats bar -->
+            <div id="draftsStats" class="results-summary" style="margin-bottom:24px; display:none;">
+                <div class="summary-stat">
+                    <span class="stat-value" id="draftsTotalCount">0</span>
+                    <span class="stat-label">Total</span>
+                </div>
+                <div class="summary-stat">
+                    <span class="stat-value" id="draftsPendingCount">0</span>
+                    <span class="stat-label">Pending</span>
+                </div>
+                <div class="summary-stat">
+                    <span class="stat-value" id="draftsSentCount">0</span>
+                    <span class="stat-label">Sent</span>
+                </div>
+                <div class="summary-stat">
+                    <span class="stat-value" id="draftsFailedCount">0</span>
+                    <span class="stat-label">Failed / Invalid</span>
+                </div>
+            </div>
+
+            <!-- Draft Cards Container -->
+            <div id="draftsContainer" style="display:flex; flex-direction:column; gap:16px;">
+                <p style="text-align:center; color:var(--text-muted,#888); padding:40px 0;">Select a batch above to view email drafts.</p>
+            </div>
+        </div>
+
+        <!-- Autopilot Page -->
+        <div id="autonomousPage" class="page-content" style="display: none;">
+            <div class="page-header">
+                <h1><i class="fas fa-route"></i> Autopilot Workflow</h1>
+                <p>Run the full revenue workflow from scored leads through outreach, warm voice follow-up, meetings, CRM, and learning.</p>
+            </div>
+
+            <div class="autonomous-toolbar">
+                <button onclick="loadAutonomousWorkflows()" class="btn btn-secondary">
+                    <i class="fas fa-sync-alt"></i> Refresh
+                </button>
+                <button onclick="loadVoiceAssistantFlow()" class="btn btn-secondary">
+                    <i class="fas fa-phone-volume"></i> Voice Flow
+                </button>
+            </div>
+
+            <div class="workflow-order-grid">
+                <div>Generate leads</div>
+                <div>Deduplicate + score</div>
+                <div>Next best action</div>
+                <div>Personalized email</div>
+                <div>Approval / send</div>
+                <div>Track engagement</div>
+                <div>Reply classification</div>
+                <div>Warm voice only</div>
+                <div>Meeting booking</div>
+                <div>CRM update</div>
+                <div>Learning loop</div>
+            </div>
+
+            <div id="voiceFlowPanel" class="voice-flow-panel" style="display: none;"></div>
+            <div id="autonomousWorkflowList" class="autonomous-workflow-list">
+                <p style="text-align:center; color:var(--text-muted); padding:40px 0;">Launch Autopilot from a completed pipeline result to create a workflow.</p>
+            </div>
+        </div>
+
+        <!-- Leads Page -->
+        <div id="leadsPage" class="page-content" style="display: none;">
+            <div class="page-header">
+                <h1><i class="fas fa-users"></i> Leads</h1>
+                <p>View leads from all three pipelines</p>
+            </div>
+
+            <!-- Dual Pipeline Tabs -->
+            <div class="pipeline-tabs">
+                <button class="pipeline-tab active" data-pipeline="verified">
+                    <i class="fas fa-check-circle"></i>
+                    <span>Verified Leads</span>
+                    <small>(Pipeline 1 - Quality)</small>
+                </button>
+                <button class="pipeline-tab" data-pipeline="volume">
+                    <i class="fas fa-layer-group"></i>
+                    <span>Volume Leads</span>
+                    <small>(Pipeline 2 - Volume)</small>
+                </button>
+                <button class="pipeline-tab" data-pipeline="intent">
+                    <i class="fas fa-lightbulb"></i>
+                    <span>Intent Leads</span>
+                    <small>(Pipeline 3 - Intent)</small>
+                </button>
+            </div>
+
+            <!-- Pipeline Stats -->
+            <div class="pipeline-stats">
+                <div class="stat-box">
+                    <i class="fas fa-check-circle"></i>
+                    <div>
+                        <h4>Verified Leads</h4>
+                        <p id="verifiedLeadsCount">0</p>
+                    </div>
+                </div>
+                <div class="stat-box">
+                    <i class="fas fa-layer-group"></i>
+                    <div>
+                        <h4>Volume Leads</h4>
+                        <p id="volumeLeadsCount">0</p>
+                    </div>
+                </div>
+                <div class="stat-box">
+                    <i class="fas fa-calendar"></i>
+                    <div>
+                        <h4>Batches Scheduled</h4>
+                        <p id="batchesScheduled">0</p>
+                    </div>
+                </div>
+                <div class="stat-box">
+                    <i class="fas fa-lightbulb"></i>
+                    <div>
+                        <h4>Intent Leads</h4>
+                        <p id="intentLeadsCount">0</p>
+                    </div>
+                </div>
+            </div>
+
+            <div id="leadsList" class="leads-list">
+                <!-- Leads will be loaded here -->
+            </div>
+        </div>
+
+        <!-- Settings Page -->
+        <div id="settingsPage" class="page-content" style="display: none;">
+            <div class="page-header">
+                <h1><i class="fas fa-cog"></i> Settings</h1>
+                <p>Configure your subscription and email preferences</p>
+            </div>
+
+            <!-- Subscription Management Section -->
+            <div class="generate-form-container" style="grid-template-columns: 1fr; margin-bottom: 30px;">
+                <div class="generate-form" style="padding: 30px;">
+                    <div class="form-section">
+                        <h2 style="color: var(--accent-yellow); margin-bottom: 20px;">
+                            <i class="fas fa-crown"></i> Current Subscription
+                        </h2>
+                        
+                        <!-- Current Tier Display -->
+                        <div id="currentSubscriptionDisplay" style="background: linear-gradient(135deg, rgba(255,107,53,0.1) 0%, rgba(255,107,53,0.05) 100%); border: 2px solid var(--accent-orange); border-radius: 12px; padding: 25px; margin-bottom: 25px;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px;">
+                                <div>
+                                    <div style="color: var(--text-secondary); font-size: 14px; font-weight: 600; text-transform: uppercase;">Current Plan</div>
+                                    <div style="color: var(--accent-orange); font-size: 28px; font-weight: 700; margin-top: 5px;" id="currentTierDisplay">LOADING...</div>
+                                </div>
+                                <div style="text-align: right;">
+                                    <div style="color: var(--text-secondary); font-size: 14px; font-weight: 600; text-transform: uppercase;">Monthly Price</div>
+                                    <div style="color: var(--accent-yellow); font-size: 28px; font-weight: 700; margin-top: 5px;" id="currentPriceDisplay">--</div>
+                                </div>
+                            </div>
+                            
+                            <!-- Subscription Details -->
+                            <div style="background: rgba(0,0,0,0.2); padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+                                <div id="subscriptionDetailsDisplay" style="color: var(--text-secondary); font-size: 13px; line-height: 1.8;">
+                                    <div><strong style="color: var(--text-primary);">Status:</strong> <span id="subStatus">--</span></div>
+                                    <div><strong style="color: var(--text-primary);">Email Limit:</strong> <span id="subEmailLimit">--</span>/month</div>
+                                    <div><strong style="color: var(--text-primary);">Expires:</strong> <span id="subExpires">--</span></div>
+                                    <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,107,53,0.3);">
+                                        <strong style="color: var(--text-primary);">Available Pipelines:</strong>
+                                        <div style="margin-top: 5px;">
+                                            <div><i class="fas fa-check-circle" style="color: var(--primary-green);"></i> <span id="pipelineStatus1">Pipeline 1: Quality Leads</span></div>
+                                            <div><i class="fas fa-check-circle" style="color: var(--primary-green);"></i> <span id="pipelineStatus2">Pipeline 2: Volume Leads</span></div>
+                                            <div id="pipeline3Row"><i class="fas fa-lock" style="color: var(--text-secondary);"></i> <span id="pipelineStatus3">Pipeline 3: Intent Discovery (Upgrade to BETA)</span></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Upgrade/Downgrade Options -->
+                        <div style="margin-top: 30px;">
+                            <h3 style="color: var(--text-primary); margin-bottom: 15px;">
+                                <i class="fas fa-exchange-alt"></i> Change Your Plan
+                            </h3>
+                            
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+                                <!-- ALPHA Plan Option -->
+                                <div id="alphaUpgradeCard" style="background: linear-gradient(135deg, rgba(27,77,62,0.1) 0%, rgba(27,77,62,0.05) 100%); border: 2px solid var(--primary-green); border-radius: 10px; padding: 20px; cursor: pointer; transition: all 0.3s ease;">
+                                    <div style="color: var(--primary-green); font-weight: 700; font-size: 16px; margin-bottom: 8px;">ALPHA TIER</div>
+                                    <div style="color: var(--accent-yellow); font-size: 24px; font-weight: 700; margin-bottom: 12px;">$799<span style="font-size: 14px; color: var(--text-secondary);">/month</span></div>
+                                    <ul style="color: var(--text-secondary); font-size: 12px; margin: 12px 0; list-style: none; padding: 0;">
+                                        <li><i class="fas fa-check" style="color: var(--primary-green); margin-right: 6px;"></i>Pipeline 1: 5 quality leads</li>
+                                        <li><i class="fas fa-check" style="color: var(--primary-green); margin-right: 6px;"></i>Pipeline 2: 400-500 leads</li>
+                                        <li><i class="fas fa-check" style="color: var(--primary-green); margin-right: 6px;"></i>1,500 emails/month</li>
+                                        <li><i class="fas fa-check" style="color: var(--primary-green); margin-right: 6px;"></i>50 emails/day batch</li>
+                                    </ul>
+                                    <button onclick="changeSubscriptionTier('alpha')" id="alphaPlanBtn" style="width: 100%; padding: 10px; background: var(--primary-green); color: white; border: none; border-radius: 6px; font-weight: 600; font-size: 13px; cursor: pointer; transition: all 0.3s ease; margin-top: 12px;">
+                                        SELECT ALPHA PLAN
+                                    </button>
+                                </div>
+                                
+                                <!-- BETA Plan Option -->
+                                <div id="betaUpgradeCard" style="background: linear-gradient(135deg, rgba(255,107,53,0.1) 0%, rgba(255,107,53,0.05) 100%); border: 2px solid var(--accent-orange); border-radius: 10px; padding: 20px; cursor: pointer; transition: all 0.3s ease;">
+                                    <div style="color: var(--accent-orange); font-weight: 700; font-size: 16px; margin-bottom: 8px;">BETA TIER <span style="background: var(--accent-orange); color: var(--bg-dark); padding: 2px 8px; border-radius: 4px; font-size: 11px; margin-left: 6px;">PREMIUM</span></div>
+                                    <div style="color: var(--accent-yellow); font-size: 24px; font-weight: 700; margin-bottom: 12px;">$999<span style="font-size: 14px; color: var(--text-secondary);">/month</span></div>
+                                    <ul style="color: var(--text-secondary); font-size: 12px; margin: 12px 0; list-style: none; padding: 0;">
+                                        <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 6px;"></i>Pipeline 1: 10 quality leads</li>
+                                        <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 6px;"></i>Pipeline 2: 400-500 leads</li>
+                                        <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 6px;"></i>Pipeline 3: 150-250 intent leads</li>
+                                        <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 6px;"></i>3,000 emails/month</li>
+                                    </ul>
+                                    <button onclick="changeSubscriptionTier('beta')" id="betaPlanBtn" style="width: 100%; padding: 10px; background: var(--accent-orange); color: white; border: none; border-radius: 6px; font-weight: 600; font-size: 13px; cursor: pointer; transition: all 0.3s ease; margin-top: 12px;">
+                                        SELECT BETA PLAN
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="generate-form-container" style="grid-template-columns: 1fr;">
+                <form id="emailSettingsForm" class="generate-form">
+                    <!-- Email Mode Selection -->
+                    <div class="form-section">
+                        <h3><i class="fas fa-envelope"></i> Email Mode</h3>
+                        <div class="form-group">
+                            <label>Choose Email Configuration</label>
+                            <div style="display: flex; gap: 20px; margin-bottom: 10px;">
+                                <label style="display: flex; align-items: center; cursor: pointer;">
+                                    <input type="radio" name="emailMode" value="company_domain" id="emailModeCompany" style="margin-right: 8px;">
+                                    <span><i class="fas fa-building"></i> Use Company Domain</span>
+                                </label>
+                                <label style="display: flex; align-items: center; cursor: pointer;">
+                                    <input type="radio" name="emailMode" value="personal" id="emailModePersonal" style="margin-right: 8px;" checked>
+                                    <span><i class="fas fa-user"></i> Use My Personal Email</span>
+                                </label>
+                            </div>
+                            <small id="emailModeHelp">Personal email gives you full control, company domain uses centralized configuration</small>
+                        </div>
+                    </div>
+
+                    <!-- Company Domain Settings -->
+                    <div id="companyDomainSettings" class="form-section" style="display: none;">
+                        <h3><i class="fas fa-building"></i> Company Domain Configuration</h3>
+                        <div class="form-group">
+                            <label for="userEmailPrefix">Your Email Prefix</label>
+                            <div style="display: flex; align-items: center; gap: 10px;">
+                                <input type="text" id="userEmailPrefix" placeholder="aravind" style="flex: 1;">
+                                <span style="color: var(--accent-orange); font-weight: bold; font-size: 16px;">@<span id="companyDomainDisplay">i2ai.com</span></span>
+                            </div>
+                            <small>Enter your name or username (e.g., 'aravind' becomes aravind@i2ai.com)</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="fromNameCompany">Your Full Name</label>
+                            <input type="text" id="fromNameCompany" placeholder="Aravind Maguluri">
+                            <small>Display name recipients will see</small>
+                        </div>
+                        <div style="padding: 12px; background: var(--bg-darker); border-radius: 8px; border-left: 4px solid var(--accent-orange);">
+                            <strong style="color: var(--accent-yellow);"><i class="fas fa-info-circle"></i> Company Domain Benefits:</strong>
+                            <ul style="margin: 8px 0 0 20px; color: var(--text-secondary); font-size: 14px;">
+                                <li>Professional sender address from company domain</li>
+                                <li>Centralized email configuration (no setup needed)</li>
+                                <li>Higher deliverability with authenticated domain</li>
+                                <li>Easy to manage for multiple users</li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <!-- Personal Email Settings -->
+                    <div id="personalEmailSettings" class="form-section">
+                        <h3><i class="fas fa-envelope"></i> Email Provider</h3>
+                        <div class="form-group">
+                            <label for="emailProvider">Select Provider</label>
+                            <select id="emailProvider">
+                                <option value="">-- Choose Email Provider --</option>
+                                <option value="gmail">Gmail (Easy Setup - Testing)</option>
+                                <option value="sendgrid">SendGrid (Professional - Recommended)</option>
+                                <option value="smtp">Custom SMTP</option>
+                            </select>
+                            <small>Gmail for testing, SendGrid for production outreach</small>
+                        </div>
+                    </div>
+
+                    <div id="personalSenderInfo" class="form-section">
+                        <h3><i class="fas fa-user"></i> Sender Information</h3>
+                        <div class="form-group">
+                            <label for="fromEmail">From Email Address</label>
+                            <input type="email" id="fromEmail" placeholder="sales@yourcompany.com">
+                            <small>Email address that will appear as sender</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="fromName">From Name (Optional)</label>
+                            <input type="text" id="fromName" placeholder="Your Name or Company">
+                            <small>Display name recipients will see</small>
+                        </div>
+                    </div>
+
+                    <!-- Gmail Settings -->
+                    <div id="gmailSettings" class="form-section" style="display: none;">
+                        <h3><i class="fab fa-google"></i> Gmail Configuration</h3>
+                        <div class="form-group">
+                            <label for="gmailAppPassword">Gmail App Password</label>
+                            <input type="password" id="gmailAppPassword" placeholder="16-character app password">
+                            <small>
+                                <a href="https://myaccount.google.com/apppasswords" target="_blank">
+                                    Get App Password →
+                                </a> 
+                                (Requires 2FA enabled)
+                            </small>
+                        </div>
+                        <div class="preview-estimate" style="margin-top: 15px;">
+                            <i class="fas fa-info-circle"></i>
+                            <div>
+                                <strong>Gmail Limits:</strong> 500 emails/day. 
+                                <a href="/EMAIL_CONFIGURATION_GUIDE.md#gmail-setup" target="_blank">Setup Guide</a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- SendGrid Settings -->
+                    <div id="sendgridSettings" class="form-section" style="display: none;">
+                        <h3><i class="fas fa-paper-plane"></i> SendGrid Configuration</h3>
+                        <div class="form-group">
+                            <label for="sendgridApiKey">SendGrid API Key</label>
+                            <input type="password" id="sendgridApiKey" placeholder="SG.xxxxxxxxxxxxxxxxxx">
+                            <small>
+                                <a href="https://app.sendgrid.com/settings/api_keys" target="_blank">
+                                    Get API Key →
+                                </a>
+                            </small>
+                        </div>
+                        <div class="form-group">
+                            <label for="sendgridDomain">Your Domain (Optional but Recommended)</label>
+                            <input type="text" id="sendgridDomain" placeholder="yourcompany.com">
+                            <small>For authenticated emails from YOUR domain</small>
+                        </div>
+                        <div class="preview-estimate" style="margin-top: 15px;">
+                            <i class="fas fa-star"></i>
+                            <div>
+                                <strong>SendGrid Free:</strong> 100 emails/day forever. 
+                                <a href="/EMAIL_CONFIGURATION_GUIDE.md#sendgrid-setup" target="_blank">Full Setup Guide</a>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Custom SMTP Settings -->
+                    <div id="smtpSettings" class="form-section" style="display: none;">
+                        <h3><i class="fas fa-server"></i> Custom SMTP Configuration</h3>
+                        <div class="form-group">
+                            <label for="smtpHost">SMTP Host</label>
+                            <input type="text" id="smtpHost" placeholder="smtp.yourprovider.com">
+                        </div>
+                        <div class="form-group">
+                            <label for="smtpPort">SMTP Port</label>
+                            <input type="number" id="smtpPort" placeholder="587" value="587">
+                            <small>Usually 587 for TLS or 465 for SSL</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="smtpUsername">SMTP Username</label>
+                            <input type="text" id="smtpUsername" placeholder="your-username">
+                        </div>
+                        <div class="form-group">
+                            <label for="smtpPassword">SMTP Password</label>
+                            <input type="password" id="smtpPassword" placeholder="your-password">
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary btn-lg">
+                            <i class="fas fa-save"></i> Save Email Settings
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js?v=20260702-subscription-server-state"></script>
+</body>
+</html>

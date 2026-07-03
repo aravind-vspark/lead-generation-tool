@@ -1,0 +1,2307 @@
+// Lead Generation App - Frontend JavaScript
+
+// API Configuration - Automatically detects environment
+const API_BASE_URL = (() => {
+    const hostname = window.location.hostname;
+    const params = new URLSearchParams(window.location.search);
+    const override = params.get('apiBase') || localStorage.getItem('API_BASE_URL');
+    if (override) {
+        return override.replace(/\/$/, '');
+    }
+    
+    // Local development
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+        return 'http://localhost:8000/api';
+    }
+    
+    // Production - Update this with your actual backend URL
+    // Option 1: Same domain (if backend and frontend on same server)
+    if (window.location.origin.includes('your-domain.com')) {
+        return window.location.origin + '/api';
+    }
+    
+    // Option 2: Separate backend domain (most common for modern deployments)
+    return 'https://your-backend-api.onrender.com/api';  // UPDATE THIS!
+})();
+
+console.log('API Base URL:', API_BASE_URL);  // Debug log
+
+let authToken = null;
+let currentUser = null;
+let subscriptionTier = null;
+let subscriptionData = null;
+
+// ==================== UTILITY FUNCTIONS ====================
+
+function showLoading() {
+    document.getElementById('loadingSpinner').style.display = 'flex';
+}
+
+function hideLoading() {
+    document.getElementById('loadingSpinner').style.display = 'none';
+}
+
+function showToast(message, type = 'info') {
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.innerHTML = `
+        <i class="fas fa-${type === 'success' ? 'check-circle' : type === 'error' ? 'exclamation-circle' : 'info-circle'}"></i>
+        <span>${message}</span>
+    `;
+    
+    document.getElementById('toastContainer').appendChild(toast);
+    
+    setTimeout(() => {
+        toast.remove();
+    }, 5000);
+}
+
+function showPage(pageName) {
+    // Hide all pages with class 'page-content'
+    document.querySelectorAll('.page-content').forEach(page => {
+        page.style.display = 'none';
+    });
+    
+    // Show selected page
+    const page = document.getElementById(`${pageName}Page`);
+    if (page) {
+        page.style.display = 'block';
+    } else {
+        console.error(`Page not found: ${pageName}Page`);
+    }
+    
+    // Update nav links
+    document.querySelectorAll('.nav-link').forEach(link => {
+        link.classList.remove('active');
+        if (link.dataset.page === pageName) {
+            link.classList.add('active');
+        }
+    });
+    
+    // Load page data
+    switch(pageName) {
+        case 'dashboard':
+            loadDashboardStats();
+            break;
+        case 'campaigns':
+            loadCampaigns();
+            break;
+        case 'emailDrafts':
+            loadDraftBatches();
+            break;
+        case 'autonomous':
+            loadAutonomousWorkflows();
+            break;
+        case 'leads':
+            loadLeads();
+            break;
+        case 'settings':
+            loadSubscriptionStatus();
+            loadEmailSettings();
+            break;
+    }
+}
+
+async function apiRequest(endpoint, options = {}) {
+    const headers = {
+        'Content-Type': 'application/json',
+        ...(authToken && { 'Authorization': `Bearer ${authToken}` })
+    };
+    
+    try {
+        const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+            ...options,
+            headers: { ...headers, ...options.headers }
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok) {
+            throw new Error(data.detail || 'Request failed');
+        }
+        
+        return data;
+    } catch (error) {
+        console.error('API Error:', error);
+        throw error;
+    }
+}
+
+// ==================== AUTHENTICATION ====================
+
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showLoading();
+    
+    try {
+        const email = document.getElementById('loginEmail').value;
+        const password = document.getElementById('loginPassword').value;
+        
+        const response = await apiRequest('/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ email, password })
+        });
+        
+        authToken = response.access_token;
+        currentUser = response.user;
+        localStorage.setItem('authToken', authToken);
+        localStorage.setItem('currentUser', JSON.stringify(currentUser));
+        
+        // Check server-side subscription state before deciding the next page.
+        await checkSubscriptionAndProceed();
+        showToast('Welcome back!', 'success');
+    } catch (error) {
+        showToast(error.message || 'Login failed', 'error');
+    } finally {
+        hideLoading();
+    }
+});
+
+document.getElementById('registerForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showLoading();
+    
+    try {
+        const fullName = document.getElementById('registerFullName').value;
+        const email = document.getElementById('registerEmail').value;
+        const company = document.getElementById('registerCompany').value;
+        const password = document.getElementById('registerPassword').value;
+        
+        if (password.length < 8) {
+            throw new Error('Password must be at least 8 characters');
+        }
+        
+        const response = await apiRequest('/auth/register', {
+            method: 'POST',
+            body: JSON.stringify({
+                full_name: fullName,
+                email,
+                company: company || null,
+                password
+            })
+        });
+        
+        authToken = response.access_token;
+        currentUser = response.user;
+        localStorage.setItem('authToken', authToken);
+        localStorage.setItem('currentUser', JSON.stringify(currentUser));
+        
+        showToast('Account created successfully!', 'success');
+        
+        // Show subscription page for new users
+        showSubscriptionPage();
+    } catch (error) {
+        showToast(error.message || 'Registration failed', 'error');
+    } finally {
+        hideLoading();
+    }
+});
+
+// ==================== SUBSCRIPTION FLOW ====================
+
+function hasActiveSubscriptionTier(tier) {
+    return ['alpha', 'beta', 'premium'].includes(String(tier || '').toLowerCase());
+}
+
+function persistCurrentUserAndSubscription(user, subscription = null) {
+    currentUser = user || currentUser;
+    const tier = String(currentUser?.subscription_tier || subscription?.tier || 'free').toLowerCase();
+    subscriptionTier = hasActiveSubscriptionTier(tier) ? tier : null;
+    subscriptionData = subscription || (subscriptionTier ? { tier: subscriptionTier, status: 'active' } : null);
+    if (currentUser) {
+        localStorage.setItem('currentUser', JSON.stringify(currentUser));
+    }
+    if (subscriptionTier && subscriptionData) {
+        localStorage.setItem('subscriptionTier', subscriptionTier);
+        localStorage.setItem('subscriptionData', JSON.stringify(subscriptionData));
+    } else {
+        localStorage.removeItem('subscriptionTier');
+        localStorage.removeItem('subscriptionData');
+    }
+}
+
+async function checkSubscriptionAndProceed() {
+    // Server is the source of truth. localStorage is only a cache.
+    try {
+        if (authToken) {
+            const serverUser = await apiRequest('/auth/me');
+            persistCurrentUserAndSubscription(serverUser);
+        } else {
+            persistCurrentUserAndSubscription(currentUser);
+        }
+
+        if (subscriptionTier) {
+            showDashboard();
+        } else {
+            showSubscriptionPage();
+        }
+    } catch (error) {
+        console.error('Error checking subscription:', error);
+        persistCurrentUserAndSubscription(currentUser);
+        if (subscriptionTier) {
+            showDashboard();
+        } else {
+            showSubscriptionPage();
+        }
+    }
+}
+
+function showSubscriptionPage() {
+    document.getElementById('loginPage').style.display = 'none';
+    document.getElementById('registerPage').style.display = 'none';
+    document.getElementById('mainDashboard').style.display = 'none';
+    document.getElementById('subscriptionPage').style.display = 'block';
+}
+
+function selectSubscriptionTier(tier) {
+    if (tier !== 'alpha' && tier !== 'beta') {
+        showToast('Invalid tier selection', 'error');
+        return;
+    }
+    
+    const tierConfig = {
+        'alpha': {
+            name: 'ALPHA TIER',
+            price: 799,
+            monthly_limit: 1500,
+            daily_batch: 50
+        },
+        'beta': {
+            name: 'BETA TIER',
+            price: 999,
+            monthly_limit: 3000,
+            daily_batch: 100
+        }
+    };
+    
+    const config = tierConfig[tier];
+    
+    // Show payment modal
+    document.getElementById('paymentModal').style.display = 'flex';
+    document.getElementById('tierDisplay').innerHTML = `Plan: <strong>${config.name}</strong><br>
+        Monthly Limit: ${config.monthly_limit} emails | Daily Batch: ${config.daily_batch} emails`;
+    document.getElementById('priceDisplay').innerHTML = `$${config.price}`;
+    document.getElementById('totalDisplay').innerHTML = `$${config.price}`;
+    
+    // Store selected tier
+    window.selectedTier = tier;
+}
+
+function closePaymentModal() {
+    document.getElementById('paymentModal').style.display = 'none';
+}
+
+async function completePayment() {
+    const cardName = document.getElementById('cardName').value;
+    
+    if (!cardName || cardName.trim() === '') {
+        showToast('Please enter your name', 'error');
+        return;
+    }
+    
+    showLoading();
+    
+    try {
+        const params = new URLSearchParams();
+        params.append('user_id', currentUser.id);
+        params.append('subscription_tier', window.selectedTier);
+        
+        const url = `${API_BASE_URL}/subscribe?${params.toString()}`;
+        console.log('🔗 Calling subscription endpoint:', url);
+        console.log('📊 Sending tier:', window.selectedTier, 'for user:', currentUser.id);
+        
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json'
+            }
+        });
+        
+        console.log('📬 Response status:', response.status);
+        
+        const data = await response.json();
+        console.log('📦 Response data:', data);
+        
+        if (!response.ok) {
+            const errorMsg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || 'Subscription failed. Please try again.');
+            console.error('❌ Subscription error:', errorMsg);
+            showToast(errorMsg, 'error');
+            hideLoading();
+            return;
+        }
+        
+        if (data.status === 'success') {
+            // Save subscription info
+            persistCurrentUserAndSubscription(data.user || currentUser, data.subscription);
+            
+            console.log('✅ Subscription successful!');
+            showToast(`Successfully subscribed to ${window.selectedTier.toUpperCase()} tier!`, 'success');
+            
+            // Close modals
+            closePaymentModal();
+            document.getElementById('subscriptionPage').style.display = 'none';
+            
+            // Show dashboard
+            setTimeout(() => showDashboard(), 1000);
+        } else {
+            const msg = data.message || 'Payment failed. Please try again.';
+            console.error('❌ Subscription failed:', msg);
+            showToast(msg, 'error');
+        }
+    } catch (error) {
+        console.error('💥 Payment error:', error);
+        const errorMsg = typeof error === 'string' ? error : (error.message || 'Error processing payment');
+        showToast(errorMsg, 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+document.getElementById('showRegisterLink').addEventListener('click', (e) => {
+    e.preventDefault();
+    document.getElementById('loginPage').style.display = 'none';
+    document.getElementById('registerPage').style.display = 'flex';
+});
+
+document.getElementById('showLoginLink').addEventListener('click', (e) => {
+    e.preventDefault();
+    document.getElementById('registerPage').style.display = 'none';
+    document.getElementById('loginPage').style.display = 'flex';
+});
+
+document.getElementById('logoutBtn').addEventListener('click', () => {
+    authToken = null;
+    currentUser = null;
+    localStorage.removeItem('authToken');
+    localStorage.removeItem('currentUser');
+    
+    document.getElementById('mainDashboard').style.display = 'none';
+    document.getElementById('loginPage').style.display = 'flex';
+    showToast('Logged out successfully', 'info');
+});
+
+function showDashboard() {
+    document.getElementById('loginPage').style.display = 'none';
+    document.getElementById('registerPage').style.display = 'none';
+    document.getElementById('subscriptionPage').style.display = 'none';
+    document.getElementById('mainDashboard').style.display = 'block';
+    
+    document.getElementById('userEmail').textContent = currentUser.email;
+    
+    // Show subscription tier badge
+    if (subscriptionTier) {
+        const tierBadge = document.getElementById('tierBadge') || createTierBadge();
+        tierBadge.textContent = subscriptionTier.toUpperCase() + ' TIER';
+        tierBadge.className = `tier-badge tier-${subscriptionTier}`;
+    }
+    
+    // Update pipeline visibility based on tier
+    updatePipelineVisibility();
+    
+    showPage('dashboard');
+}
+
+function createTierBadge() {
+    const badge = document.createElement('div');
+    badge.id = 'tierBadge';
+    badge.style.cssText = `
+        position: absolute;
+        top: 15px;
+        right: 15px;
+        padding: 6px 12px;
+        border-radius: 20px;
+        font-weight: 600;
+        font-size: 12px;
+    `;
+    
+    const header = document.querySelector('.dashboard-header') || document.querySelector('header');
+    if (header) {
+        header.style.position = 'relative';
+        header.appendChild(badge);
+    }
+    
+    return badge;
+}
+
+function updatePipelineVisibility() {
+    // Alpha users: P1 + P2 visible, P3 locked
+    // Beta users: All visible
+    
+    const p3Tab = document.querySelector('[data-pipeline="3"]');
+    
+    if (subscriptionTier === 'alpha') {
+        // Hide P3 tab for Alpha users
+        if (p3Tab) {
+            p3Tab.style.display = 'none';
+        }
+    } else if (subscriptionTier === 'beta') {
+        // Show P3 tab for Beta users
+        if (p3Tab) {
+            p3Tab.style.display = 'flex';
+        }
+    }
+}
+
+// ==================== DASHBOARD ====================
+
+async function loadDashboardStats() {
+    showLoading();
+    try {
+        const stats = await apiRequest('/dashboard/stats');
+        
+        document.getElementById('statTotalLeads').textContent = stats.total_leads;
+        document.getElementById('statVerifiedLeads').textContent = stats.verified_leads;
+        document.getElementById('statHotLeads').textContent = stats.hot_leads;
+        document.getElementById('statCampaigns').textContent = stats.campaigns;
+    } catch (error) {
+        showToast('Failed to load dashboard stats', 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+// ==================== GENERATE LEADS ====================
+// (Legacy single-form removed — now using 3-tab pipeline system below)
+
+function updatePreview() {
+    // No-op: old preview panel was removed; kept as stub to avoid errors
+}
+
+// ==================== EMAIL SETTINGS ====================
+
+// Email mode change handler
+document.querySelectorAll('input[name="emailMode"]').forEach(radio => {
+    radio.addEventListener('change', function() {
+        const mode = this.value;
+        const companySettings = document.getElementById('companyDomainSettings');
+        const personalSettings = document.getElementById('personalEmailSettings');
+        const personalSenderInfo = document.getElementById('personalSenderInfo');
+        const gmailSettings = document.getElementById('gmailSettings');
+        const sendgridSettings = document.getElementById('sendgridSettings');
+        const smtpSettings = document.getElementById('smtpSettings');
+        
+        if (mode === 'company_domain') {
+            companySettings.style.display = 'block';
+            personalSettings.style.display = 'none';
+            personalSenderInfo.style.display = 'none';
+            gmailSettings.style.display = 'none';
+            sendgridSettings.style.display = 'none';
+            smtpSettings.style.display = 'none';
+            
+            // Clear personal fields required attribute
+            document.getElementById('emailProvider').removeAttribute('required');
+            document.getElementById('fromEmail').removeAttribute('required');
+            
+            // Set company fields required
+            document.getElementById('userEmailPrefix').setAttribute('required', 'required');
+        } else {
+            companySettings.style.display = 'none';
+            personalSettings.style.display = 'block';
+            personalSenderInfo.style.display = 'block';
+            
+            // Clear company fields required attribute
+            document.getElementById('userEmailPrefix').removeAttribute('required');
+            
+            // Set personal fields required
+            document.getElementById('emailProvider').setAttribute('required', 'required');
+            document.getElementById('fromEmail').setAttribute('required', 'required');
+            
+            // Trigger provider change to show correct section
+            const provider = document.getElementById('emailProvider').value;
+            if (provider) {
+                document.getElementById('emailProvider').dispatchEvent(new Event('change'));
+            }
+        }
+    });
+});
+
+// Email provider selector
+document.getElementById('emailProvider')?.addEventListener('change', function() {
+    const provider = this.value;
+    document.getElementById('gmailSettings').style.display = provider === 'gmail' ? 'block' : 'none';
+    document.getElementById('sendgridSettings').style.display = provider === 'sendgrid' ? 'block' : 'none';
+    document.getElementById('smtpSettings').style.display = provider === 'smtp' ? 'block' : 'none';
+});
+
+// Email settings form submission
+document.getElementById('emailSettingsForm')?.addEventListener('submit', async function(e) {
+    e.preventDefault();
+    showLoading();
+    
+    try {
+        const emailMode = document.querySelector('input[name="emailMode"]:checked').value;
+        const settings = {
+            email_mode: emailMode
+        };
+        
+        if (emailMode === 'company_domain') {
+            // Company domain mode
+            settings.user_email_prefix = document.getElementById('userEmailPrefix').value;
+            settings.from_name = document.getElementById('fromNameCompany').value || null;
+        } else {
+            // Personal email mode
+            const provider = document.getElementById('emailProvider').value;
+            settings.provider = provider;
+            settings.from_email = document.getElementById('fromEmail').value;
+            settings.from_name = document.getElementById('fromName').value || null;
+            
+            // Add provider-specific config
+            if (provider === 'gmail') {
+                settings.gmail_app_password = document.getElementById('gmailAppPassword').value;
+            } else if (provider === 'sendgrid') {
+                settings.sendgrid_api_key = document.getElementById('sendgridApiKey').value;
+                settings.sendgrid_domain = document.getElementById('sendgridDomain').value || null;
+            } else if (provider === 'smtp') {
+                settings.smtp_host = document.getElementById('smtpHost').value;
+                settings.smtp_port = parseInt(document.getElementById('smtpPort').value);
+                settings.smtp_username = document.getElementById('smtpUsername').value;
+                settings.smtp_password = document.getElementById('smtpPassword').value;
+            }
+        }
+        
+        await apiRequest('/settings/email', {
+            method: 'POST',
+            body: JSON.stringify(settings)
+        });
+        
+        showToast('Email settings saved successfully!', 'success');
+    } catch (error) {
+        showToast('Failed to save email settings', 'error');
+    } finally {
+        hideLoading();
+    }
+});
+
+// ==================== SUBSCRIPTION MANAGEMENT ====================
+
+// Load and display current subscription status in settings
+async function loadSubscriptionStatus() {
+    try {
+        const response = await fetch(`${API_BASE_URL}/subscription/status?user_id=${currentUser.id}`, {
+            headers: {
+                'Authorization': `Bearer ${authToken}`
+            }
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok && data.subscription) {
+            persistCurrentUserAndSubscription(data.user || currentUser, data.subscription);
+            const sub = data.subscription;
+            const tierPrice = sub.tier === 'alpha' ? 799 : 999;
+            
+            // Update current tier display
+            document.getElementById('currentTierDisplay').textContent = sub.tier.toUpperCase() + ' TIER';
+            document.getElementById('currentPriceDisplay').textContent = `$${tierPrice}`;
+            document.getElementById('subStatus').textContent = sub.status === 'active' ? '✅ Active' : '⏸️ ' + sub.status;
+            document.getElementById('subEmailLimit').textContent = sub.monthly_email_limit.toLocaleString();
+            document.getElementById('subExpires').textContent = new Date(sub.expires_at).toLocaleDateString();
+            
+            // Update pipeline status
+            document.getElementById('pipelineStatus1').textContent = `✅ Pipeline 1: ${sub.pipeline_1_enabled ? '5 Quality Leads' : 'Disabled'}`;
+            document.getElementById('pipelineStatus2').textContent = `✅ Pipeline 2: ${sub.pipeline_2_enabled ? '400-500 Volume Leads' : 'Disabled'}`;
+            
+            const p3Row = document.getElementById('pipeline3Row');
+            if (sub.pipeline_3_enabled) {
+                p3Row.innerHTML = '<i class="fas fa-check-circle" style="color: var(--accent-orange);"></i> <span id="pipelineStatus3">Pipeline 3: 150-250 Intent Leads (BETA)</span>';
+            } else {
+                p3Row.innerHTML = '<i class="fas fa-lock" style="color: var(--text-secondary);"></i> <span id="pipelineStatus3">Pipeline 3: Intent Discovery (Upgrade to BETA)</span>';
+            }
+            
+            // Update button states
+            const alphaPlanBtn = document.getElementById('alphaPlanBtn');
+            const betaPlanBtn = document.getElementById('betaPlanBtn');
+            
+            if (sub.tier === 'alpha') {
+                alphaPlanBtn.textContent = '✓ CURRENT PLAN';
+                alphaPlanBtn.disabled = true;
+                alphaPlanBtn.style.background = 'var(--text-secondary)';
+                betaPlanBtn.textContent = 'UPGRADE TO BETA';
+                betaPlanBtn.disabled = false;
+                betaPlanBtn.style.background = 'var(--accent-orange)';
+            } else {
+                alphaPlanBtn.textContent = 'DOWNGRADE TO ALPHA';
+                alphaPlanBtn.disabled = false;
+                alphaPlanBtn.style.background = 'var(--primary-green)';
+                betaPlanBtn.textContent = '✓ CURRENT PLAN';
+                betaPlanBtn.disabled = true;
+                betaPlanBtn.style.background = 'var(--text-secondary)';
+            }
+        }
+    } catch (error) {
+        console.error('Failed to load subscription status:', error);
+    }
+}
+
+// Change subscription tier to alpha or beta
+async function changeSubscriptionTier(newTier) {
+    if (!currentUser) {
+        showToast('Please login first', 'error');
+        return;
+    }
+    
+    showLoading();
+    
+    try {
+        console.log(`🔄 Changing subscription from ${subscriptionTier} to ${newTier}`);
+        
+        const response = await fetch(`${API_BASE_URL}/subscription/upgrade`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                user_id: currentUser.id,
+                new_tier: newTier
+            })
+        });
+        
+        const data = await response.json();
+        console.log('Upgrade response:', data);
+        
+        if (response.ok && data.status === 'success') {
+            // Update local subscription info
+            persistCurrentUserAndSubscription(data.user || currentUser, data.subscription);
+            
+            const action = newTier === 'beta' ? 'upgraded to BETA' : 'downgraded to ALPHA';
+            showToast(`Successfully ${action} tier! 🎉`, 'success');
+            
+            // Refresh subscription display
+            await loadSubscriptionStatus();
+        } else {
+            const errorMsg = data.detail || data.message || 'Failed to change subscription';
+            showToast(errorMsg, 'error');
+        }
+    } catch (error) {
+        console.error('Error changing subscription:', error);
+        showToast('Error changing subscription: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+// Load email settings
+async function loadEmailSettings() {
+    try {
+        const settings = await apiRequest('/settings/email');
+        
+        // Show company domain availability
+        if (settings.company_domain_available !== undefined) {
+            document.getElementById('companyDomainDisplay').textContent = settings.company_domain;
+            if (!settings.company_domain_available) {
+                document.getElementById('emailModeCompany').disabled = true;
+                document.getElementById('emailModeHelp').innerHTML = '<i class="fas fa-exclamation-triangle"></i> Company domain not configured. Contact admin or use personal email.';
+                document.getElementById('emailModeHelp').style.color = 'var(--accent-orange)';
+            }
+        }
+        
+        if (settings.configured) {
+            // Set email mode
+            if (settings.email_mode === 'company_domain') {
+                document.getElementById('emailModeCompany').checked = true;
+                document.getElementById('userEmailPrefix').value = settings.user_email_prefix || '';
+                document.getElementById('fromNameCompany').value = settings.from_name || '';
+                document.getElementById('companyDomainDisplay').textContent = settings.company_domain;
+            } else {
+                document.getElementById('emailModePersonal').checked = true;
+                document.getElementById('emailProvider').value = settings.provider;
+                document.getElementById('fromEmail').value = settings.from_email;
+                document.getElementById('fromName').value = settings.from_name || '';
+            }
+            
+            // Trigger mode change to show correct sections
+            document.querySelector('input[name="emailMode"]:checked').dispatchEvent(new Event('change'));
+        }
+    } catch (error) {
+        console.error('Failed to load email settings:', error);
+    }
+}
+
+
+
+// Send email to lead
+async function sendEmailToLead(leadId) {
+    if (!confirm('Send the personalized email to this lead?')) return;
+    
+    try {
+        showLoading();
+        await apiRequest(`/leads/${leadId}/send-email`, {
+            method: 'POST',
+            body: JSON.stringify({ lead_id: leadId })
+        });
+        
+        hideLoading();
+        showToast('Email sent successfully!', 'success');
+        
+        // Reload leads to show updated status
+        loadLeads();
+    } catch (error) {
+        hideLoading();
+        if (error.message.includes('not configured')) {
+            showToast('Please configure email settings first!', 'error');
+            showPage('settings');
+        } else {
+            showToast(error.message || 'Failed to send email', 'error');
+        }
+    }
+}
+
+// ==================== NAV LINKS ====================
+
+async function loadCampaigns() {
+    showLoading();
+    try {
+        const campaigns = await apiRequest('/campaigns');
+        
+        const campaignsList = document.getElementById('campaignsList');
+        
+        if (campaigns.length === 0) {
+            campaignsList.innerHTML = `
+                <div style="text-align: center; padding: 60px; color: var(--gray);">
+                    <i class="fas fa-bullhorn" style="font-size: 48px; margin-bottom: 16px; opacity: 0.3;"></i>
+                    <h3>No campaigns yet</h3>
+                    <p>Start by generating your first batch of leads</p>
+                    <button class="btn btn-primary" onclick="showPage('generate')" style="margin-top: 20px;">
+                        <i class="fas fa-magic"></i> Generate Leads
+                    </button>
+                </div>
+            `;
+            return;
+        }
+        
+        campaignsList.innerHTML = campaigns.map(campaign => `
+            <div class="campaign-card">
+                <div class="campaign-header">
+                    <div class="campaign-title">
+                        <h3>${campaign.name}</h3>
+                        <p>Created: ${new Date(campaign.created_at).toLocaleDateString()}</p>
+                    </div>
+                    <span class="campaign-status status-${campaign.status}">${campaign.status}</span>
+                </div>
+                <div class="campaign-details">
+                    <div class="detail-item">
+                        <i class="fas fa-users"></i>
+                        <span>${campaign.leads_count} leads</span>
+                    </div>
+                </div>
+            </div>
+        `).join('');
+    } catch (error) {
+        showToast('Failed to load campaigns', 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+// ==================== LEADS ====================
+
+let currentLeadStatus = 'all';
+
+document.querySelectorAll('.filter-btn').forEach(btn => {
+    btn.addEventListener('click', function() {
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+        this.classList.add('active');
+        currentLeadStatus = this.dataset.status;
+        loadLeads();
+    });
+});
+
+async function loadLeads() {
+    await loadPipelineStatus();
+
+    // Route to appropriate pipeline based on current tab
+    if (currentPipelineTab === 'verified') {
+        await loadVerifiedLeads();
+    } else if (currentPipelineTab === 'volume') {
+        await loadVolumeLeads();
+    } else if (currentPipelineTab === 'intent') {
+        await loadIntentLeads();
+    }
+}
+
+// View email preview
+function viewEmailPreview(leadId) {
+    // Find the lead
+    apiRequest(`/leads`).then(response => {
+        const lead = response.leads.find(l => l.id === leadId);
+        if (lead && lead.email_body) {
+            // Create modal to show email preview
+            const modal = document.createElement('div');
+            modal.style.cssText = 'position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.8); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 20px;';
+            modal.innerHTML = `
+                <div style="background: var(--bg-card); border-radius: var(--border-radius); padding: 40px; max-width: 700px; width: 100%; max-height: 80vh; overflow-y: auto; border: 1px solid var(--border-color);">
+                    <h2 style="color: var(--text-primary); margin-bottom: 20px;">
+                        <i class="fas fa-envelope"></i> Email Preview
+                    </h2>
+                    <div style="margin-bottom: 20px;">
+                        <strong style="color: var(--accent-yellow);">To:</strong> 
+                        <span style="color: var(--text-primary);">${lead.email}</span>
+                    </div>
+                    <div style="margin-bottom: 20px;">
+                        <strong style="color: var(--accent-yellow);">Subject:</strong> 
+                        <span style="color: var(--text-primary);">${lead.email_subject || 'No subject'}</span>
+                    </div>
+                    <div style="padding: 20px; background: var(--bg-darker); border-radius: 8px; border: 1px solid var(--border-color); color: var(--text-secondary); line-height: 1.6;">
+                        ${lead.email_body.replace(/\n/g, '<br>')}
+                    </div>
+                    <button class="btn btn-secondary" onclick="this.parentElement.parentElement.remove()" style="margin-top: 20px; width: 100%;">
+                        Close
+                    </button>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) modal.remove();
+            });
+        }
+    });
+}
+
+// ==================== EMAIL RESPONSES ====================
+
+async function checkResponses() {
+    showLoading();
+    showToast('Checking for email responses...', 'info');
+    
+    try {
+        const response = await apiRequest('/responses/check', {
+            method: 'POST'
+        });
+        
+        showToast(
+            `Processed ${response.replies_processed} replies, sent ${response.responses_sent} auto-responses`, 
+            'success'
+        );
+        
+        // Refresh dashboard
+        loadDashboardStats();
+    } catch (error) {
+        showToast('Failed to check responses', 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+// ==================== DUAL PIPELINE FUNCTIONS ====================
+
+// Tab switching for Pipeline 1 (Verified), Pipeline 2 (Volume), and Pipeline 3 (Intent)
+let currentPipelineTab = 'verified';
+
+document.querySelectorAll('.pipeline-tab').forEach(tab => {
+    tab.addEventListener('click', function() {
+        // Check if P3 is locked for Alpha users
+        if (this.dataset.pipeline === 'intent' && subscriptionTier === 'alpha') {
+            showToast('Upgrade to BETA tier to unlock Pipeline 3 - Intent-Based Discovery', 'info');
+            return;
+        }
+        
+        document.querySelectorAll('.pipeline-tab').forEach(t => t.classList.remove('active'));
+        this.classList.add('active');
+        currentPipelineTab = this.dataset.pipeline;
+        loadPipelineStatus();
+        
+        if (currentPipelineTab === 'verified') {
+            loadVerifiedLeads();
+        } else if (currentPipelineTab === 'volume') {
+            loadVolumeLeads();
+        } else if (currentPipelineTab === 'intent') {
+            loadIntentLeads();
+        }
+    });
+});
+
+async function loadVerifiedLeads() {
+    showLoading();
+    try {
+        const response = await apiRequest('/leads/verified');
+        const leads = response.leads || [];
+        
+        const leadsList = document.getElementById('leadsList');
+        
+        if (leads.length === 0) {
+            leadsList.innerHTML = `
+                <div style="text-align: center; padding: 60px; color: var(--gray);">
+                    <i class="fas fa-check-circle" style="font-size: 48px; margin-bottom: 16px; opacity: 0.3;"></i>
+                    <h3>No Verified Leads Yet</h3>
+                    <p>Generate leads to populate Pipeline 1 (Quality)</p>
+                </div>
+            `;
+            return;
+        }
+        
+        leadsList.innerHTML = leads.map(lead => `
+            <div class="lead-card">
+                <div class="lead-header">
+                    <div class="lead-title">
+                        <h3>${escapeHtml(lead.company_name || lead.company || 'N/A')}</h3>
+                        <p>${lead.decision_maker?.name || 'Contact not found'} ${lead.decision_maker?.title ? '• ' + lead.decision_maker.title : ''}</p>
+                        <span style="font-size: 12px; color: var(--accent-green); margin-top: 4px;">
+                            <i class="fas fa-globe"></i> ${lead.source}
+                        </span>
+                    </div>
+                    <span class="lead-status status-${lead.status}">${lead.status.replace('_', ' ')}</span>
+                </div>
+                <div class="lead-details">
+                    ${lead.decision_maker?.email ? `
+                        <div class="detail-item">
+                            <i class="fas fa-envelope"></i>
+                            <span>${lead.decision_maker.email}</span>
+                        </div>
+                    ` : ''}
+                    ${lead.decision_maker?.linkedin_url ? `
+                        <div class="detail-item">
+                            <i class="fab fa-linkedin"></i>
+                            <a href="${lead.decision_maker.linkedin_url}" target="_blank">LinkedIn</a>
+                        </div>
+                    ` : ''}
+                    ${lead.signal_type ? `
+                        <div class="detail-item">
+                            <i class="fas fa-bolt"></i>
+                            <span>${escapeHtml(formatActionLabel(lead.signal_type))}</span>
+                        </div>
+                    ` : ''}
+                    <div class="detail-item">
+                        <i class="fas fa-star"></i>
+                        <span>Score: ${lead.priority_score || 0}/100</span>
+                    </div>
+                </div>
+                ${lead.email_sent ? `
+                    <div style="margin-top: 12px; padding: 8px 12px; background: var(--accent-green); border-radius: 4px; color: white; font-size: 12px; text-align: center;">
+                        <i class="fas fa-check"></i> Email Sent
+                    </div>
+                ` : ''}
+            </div>
+        `).join('');
+    } catch (error) {
+        showToast('Failed to load verified leads', 'error');
+        console.error(error);
+    } finally {
+        hideLoading();
+    }
+}
+
+async function loadVolumeLeads() {
+    showLoading();
+    try {
+        const response = await apiRequest('/leads/volume');
+        const leads = response.leads || [];
+        
+        const leadsList = document.getElementById('leadsList');
+        
+        if (leads.length === 0) {
+            leadsList.innerHTML = `
+                <div style="text-align: center; padding: 60px; color: var(--gray);">
+                    <i class="fas fa-layer-group" style="font-size: 48px; margin-bottom: 16px; opacity: 0.3;"></i>
+                    <h3>No Volume Leads Yet</h3>
+                    <p>Generate leads to populate Pipeline 2 (Volume) - will be batch sent daily</p>
+                </div>
+            `;
+            return;
+        }
+        
+        leadsList.innerHTML = leads.map(lead => `
+            <div class="lead-card">
+                <div class="lead-header">
+                    <div class="lead-title">
+                        <h3>${lead.company_name}</h3>
+                        <p>${lead.decision_maker?.name || 'Contact not found'} ${lead.decision_maker?.title ? '• ' + lead.decision_maker.title : ''}</p>
+                        <span style="font-size: 12px; color: var(--accent-blue); margin-top: 4px;">
+                            <i class="fas fa-diamond"></i> ${lead.source}
+                        </span>
+                    </div>
+                    <span class="lead-status status-${lead.status}">${lead.status.replace('_', ' ')}</span>
+                </div>
+                <div class="lead-details">
+                    ${lead.decision_maker?.email ? `
+                        <div class="detail-item">
+                            <i class="fas fa-envelope"></i>
+                            <span>${lead.decision_maker.email}</span>
+                        </div>
+                    ` : ''}
+                    ${lead.decision_maker?.linkedin_url ? `
+                        <div class="detail-item">
+                            <i class="fab fa-linkedin"></i>
+                            <a href="${lead.decision_maker.linkedin_url}" target="_blank">LinkedIn</a>
+                        </div>
+                    ` : ''}
+                    ${lead.batch_info ? `
+                        <div class="detail-item">
+                            <i class="fas fa-layer-group"></i>
+                            <span>${lead.batch_info}</span>
+                        </div>
+                    ` : ''}
+                </div>
+            </div>
+        `).join('');
+    } catch (error) {
+        showToast('Failed to load volume leads', 'error');
+        console.error(error);
+    } finally {
+        hideLoading();
+    }
+}
+
+async function loadIntentLeads() {
+    showLoading();
+    try {
+        const response = await apiRequest('/leads/pipeline3');
+        const leads = response.leads || [];
+        
+        const leadsList = document.getElementById('leadsList');
+        
+        if (leads.length === 0) {
+            leadsList.innerHTML = `
+                <div style="text-align: center; padding: 60px; color: var(--gray);">
+                    <i class="fas fa-lightbulb" style="font-size: 48px; margin-bottom: 16px; opacity: 0.3;"></i>
+                    <h3>No Intent Leads Yet</h3>
+                    <p>Generate leads to populate Pipeline 3 (Intent-Based Discovery)</p>
+                </div>
+            `;
+            return;
+        }
+        
+        leadsList.innerHTML = leads.map(lead => `
+            <div class="lead-card">
+                <div class="lead-header">
+                    <div class="lead-title">
+                        <h3>${lead.company_name}</h3>
+                        <p>${lead.contact_name || 'Contact not found'} ${lead.contact_title ? '• ' + lead.contact_title : ''}</p>
+                        <span style="font-size: 12px; color: var(--accent-orange); margin-top: 4px;">
+                            <i class="fas fa-fire"></i> Intent Score: ${Number(lead.intent_score || lead.revenue_score || lead.priority_score || 0).toFixed(1)}
+                        </span>
+                    </div>
+                    <span class="lead-status status-hot">High Intent</span>
+                </div>
+                <div class="lead-details">
+                    ${(lead.email || lead.decision_maker?.email) ? `
+                        <div class="detail-item">
+                            <i class="fas fa-envelope"></i>
+                            <span>${escapeHtml(lead.email || lead.decision_maker?.email)}</span>
+                        </div>
+                    ` : ''}
+                    ${(lead.linkedin_url || lead.decision_maker?.linkedin_url) ? `
+                        <div class="detail-item">
+                            <i class="fab fa-linkedin"></i>
+                            <a href="${lead.linkedin_url || lead.decision_maker?.linkedin_url}" target="_blank">LinkedIn</a>
+                        </div>
+                    ` : ''}
+                    ${lead.linkedin_post_context ? `
+                        <div class="detail-item">
+                            <i class="fas fa-quote-left"></i>
+                            <span style="font-style: italic; color: var(--text-secondary);">"${lead.linkedin_post_context.substring(0, 80)}..."</span>
+                        </div>
+                    ` : ''}
+                    ${lead.engagement_metrics ? `
+                        <div class="detail-item">
+                            <i class="fas fa-comments"></i>
+                            <span>${lead.engagement_metrics.likes || 0} likes, ${lead.engagement_metrics.comments || 0} comments</span>
+                        </div>
+                    ` : ''}
+                </div>
+            </div>
+        `).join('');
+    } catch (error) {
+        showToast('Failed to load intent leads', 'error');
+        console.error(error);
+    } finally {
+        hideLoading();
+    }
+}
+
+function showUpgradeModal() {
+    const modal = document.createElement('div');
+    modal.style.cssText = `
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.7);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 9999;
+    `;
+    
+    modal.innerHTML = `
+        <div style="background: var(--bg-card); padding: 40px; border-radius: 16px; max-width: 450px; border: 2px solid var(--accent-orange);">
+            <h2 style="color: var(--accent-orange); margin-bottom: 16px;">
+                <i class="fas fa-star"></i> Unlock Pipeline 3
+            </h2>
+            <p style="color: var(--text-secondary); margin-bottom: 20px;">
+                Pipeline 3 (Intent-Based Discovery) is exclusively available with the BETA subscription tier. Upgrade now to unlock high-intent leads from LinkedIn discussions.
+            </p>
+            <div style="background: var(--bg-darker); padding: 16px; border-radius: 12px; margin-bottom: 20px;">
+                <h4 style="color: var(--accent-yellow); margin-bottom: 12px;">BETA Tier Benefits:</h4>
+                <ul style="list-style: none; color: var(--text-secondary); font-size: 14px;">
+                    <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 8px;"></i>Pipeline 1: 10 Premium Leads/month</li>
+                    <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 8px;"></i>Pipeline 2: 400-500 Volume Leads/month</li>
+                    <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 8px;"></i>Pipeline 3: 150-250 Intent Leads/month</li>
+                    <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 8px;"></i>3,000 emails/month</li>
+                    <li><i class="fas fa-check" style="color: var(--accent-orange); margin-right: 8px;"></i>Priority Support</li>
+                </ul>
+            </div>
+            <div style="display: flex; gap: 12px;">
+                <button onclick="this.closest('[style*=position]').remove();" style="flex: 1; padding: 12px; background: var(--bg-darker); border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-primary); cursor: pointer; font-weight: 600;">
+                    Not Now
+                </button>
+                <button onclick="showSubscriptionPage(); this.closest('[style*=position]').remove();" style="flex: 1; padding: 12px; background: var(--accent-orange); border: none; border-radius: 8px; color: #050A0F; cursor: pointer; font-weight: 600;">
+                    <i class="fas fa-arrow-up"></i> Upgrade Now
+                </button>
+            </div>
+        </div>
+    `;
+    
+    document.body.appendChild(modal);
+}
+
+async function loadPipelineStatus() {
+    try {
+        const status = await apiRequest('/pipeline/status');
+        
+        // Update dashboard with pipeline metrics
+        const p1Count = status.pipeline1?.total_leads || 0;
+        const p2Count = status.pipeline2?.total_leads || 0;
+        const p3Count = status.pipeline3?.total_leads || 0;
+        
+        document.getElementById('verifiedLeadsCount').textContent = p1Count;
+        const volumeCountEl = document.getElementById('volumeLeadsCount');
+        if (volumeCountEl) volumeCountEl.textContent = p2Count;
+        const intentCountEl = document.getElementById('intentLeadsCount');
+        if (intentCountEl) intentCountEl.textContent = p3Count;
+        
+        // Show batch schedule if there are queued emails
+        if (p2Count > 0) {
+            const queueStatus = await apiRequest('/queue/status');
+            const batchCount = queueStatus.queue_status?.daily_breakdown?.length || 0;
+            document.getElementById('batchesScheduled').textContent = batchCount;
+        }
+    } catch (error) {
+        console.error('Failed to load pipeline status:', error);
+    }
+}
+
+// ==================== NAV LINKS ====================
+
+document.querySelectorAll('.nav-link').forEach(link => {
+    link.addEventListener('click', function(e) {
+        e.preventDefault();
+        const page = this.dataset.page;
+        showPage(page);
+    });
+});
+
+// ==================== INITIALIZATION ====================
+
+window.addEventListener('DOMContentLoaded', async () => {
+    // Check for saved auth token and validate it against the backend
+    const savedToken = localStorage.getItem('authToken');
+    const savedUser = localStorage.getItem('currentUser');
+    
+    if (savedToken) {
+        // Validate the token is still valid
+        try {
+            const res = await fetch(`${API_BASE_URL}/auth/me`, {
+                headers: { 'Authorization': `Bearer ${savedToken}` }
+            });
+            if (res.ok) {
+                authToken = savedToken;
+                currentUser = await res.json();
+                persistCurrentUserAndSubscription(currentUser);
+                await checkSubscriptionAndProceed();
+            } else {
+                // Token expired or invalid — clear and show login
+                localStorage.removeItem('authToken');
+                localStorage.removeItem('currentUser');
+                localStorage.removeItem('subscriptionTier');
+                localStorage.removeItem('subscriptionData');
+                document.getElementById('loginPage').style.display = 'flex';
+            }
+        } catch (err) {
+            // Backend unreachable — show login
+            console.error('Token validation failed:', err);
+            localStorage.removeItem('authToken');
+            localStorage.removeItem('currentUser');
+            document.getElementById('loginPage').style.display = 'flex';
+        }
+    } else {
+        document.getElementById('loginPage').style.display = 'flex';
+    }
+    
+    // Initialize preview
+    updatePreview();
+    syncAutopilotOptions();
+});
+// ==================== PIPELINE EXECUTION (NEW 3-TAB SYSTEM) ====================
+
+let currentJobId = null;
+let currentJobContext = null;
+let statusPollInterval = null;
+let currentAutonomousWorkflow = null;
+
+// Tab Switching
+function switchPipelineTab(pipelineType) {
+    // Update tab buttons
+    document.querySelectorAll('.pipeline-selector-tab').forEach(tab => {
+        tab.classList.remove('active');
+        if (tab.dataset.pipeline === pipelineType) {
+            tab.classList.add('active');
+        }
+    });
+    
+    // Update content sections
+    document.querySelectorAll('.pipeline-content').forEach(content => {
+        content.classList.remove('active');
+    });
+    document.getElementById(`pipeline${pipelineType === 'verified' ? '1' : pipelineType === 'volume' ? '2' : '3'}Content`).classList.add('active');
+}
+
+// Pipeline 1 Form Submission
+function normalizeListInput(value) {
+    return (value || '')
+        .split(/[\n;,|]+/)
+        .map(item => item.trim())
+        .filter(Boolean)
+        .join(', ');
+}
+
+(function() {
+    const p1Form = document.getElementById('pipeline1Form');
+    if (p1Form) {
+        p1Form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            showLoading();
+            
+            try {
+                const config = {
+                    topic: document.getElementById('p1Topic').value,
+                    domains: document.getElementById('p1Domains').value,
+                    locations: document.getElementById('p1Locations').value,
+                    titles: normalizeListInput(document.getElementById('p1Titles').value),
+                    num_companies: parseInt(document.getElementById('p1NumCompanies').value)
+                };
+                
+                const response = await apiRequest('/pipeline/verified', {
+                    method: 'POST',
+                    body: JSON.stringify(config)
+                });
+                
+                currentJobId = response.job_id;
+                currentJobContext = {
+                    pipeline: 'pipeline1',
+                    topic: config.topic,
+                    domains: config.domains,
+                    locations: config.locations,
+                    titles: config.titles
+                };
+                showToast('Pipeline 1 Verified started! Check status below.', 'success');
+                
+                // Show status section and start polling
+                showPipelineStatus(response.job_id, 'Pipeline 1 Verified');
+                startStatusPolling(response.job_id);
+                
+            } catch (error) {
+                showToast(error.message || 'Failed to start Pipeline 1', 'error');
+            } finally {
+                hideLoading();
+            }
+        });
+    }
+})();
+
+// Pipeline 2 Form Submission
+(function() {
+    const p2Form = document.getElementById('pipeline2Form');
+    if (p2Form) {
+        p2Form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            showLoading();
+            
+            try {
+                const config = {
+                    topic: document.getElementById('p2Topic')?.value || '',
+                    domains: document.getElementById('p2Domains').value,
+                    locations: document.getElementById('p2Locations').value,
+                    titles: document.getElementById('p2Titles').value,
+                    num_leads: parseInt(document.getElementById('p2NumLeads').value),
+                    verify_intent: document.getElementById('p2VerifyIntent')?.checked || false
+                };
+                
+                // Add optional topic if provided
+                const topic = document.getElementById('p2Topic').value.trim();
+                if (topic) {
+                    config.topic = topic;
+                }
+                if (config.verify_intent && !topic) {
+                    throw new Error('Topic is required when intent verification is enabled');
+                }
+                
+                const response = await apiRequest('/pipeline/volume', {
+                    method: 'POST',
+                    body: JSON.stringify(config)
+                });
+                
+                currentJobId = response.job_id;
+                currentJobContext = {
+                    pipeline: 'pipeline2',
+                    topic: topic,
+                    domains: config.domains,
+                    locations: config.locations,
+                    titles: config.titles
+                };
+                showToast('Pipeline 2 Volume started! This may take 5-10 minutes.', 'success');
+                
+                showPipelineStatus(response.job_id, 'Pipeline 2 Volume');
+                startStatusPolling(response.job_id);
+                
+            } catch (error) {
+                showToast(error.message || 'Failed to start Pipeline 2', 'error');
+            } finally {
+                hideLoading();
+            }
+        });
+    }
+})();
+
+// Pipeline 3 Form Submission
+(function() {
+    const p3Form = document.getElementById('pipeline3Form');
+    if (p3Form) {
+        p3Form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            showLoading();
+            
+            try {
+                const config = {
+                    topic: document.getElementById('p3Topic').value,
+                    domains: document.getElementById('p3Domains').value,
+                    locations: document.getElementById('p3Locations').value,
+                    titles: document.getElementById('p3Titles').value
+                };
+                
+                // Add optional num_leads if provided
+                const numLeads = document.getElementById('p3NumLeads').value;
+                if (numLeads) {
+                    config.num_leads = parseInt(numLeads);
+                }
+                
+                const response = await apiRequest('/pipeline/intent', {
+                    method: 'POST',
+                    body: JSON.stringify(config)
+                });
+                
+                currentJobId = response.job_id;
+                currentJobContext = {
+                    pipeline: 'pipeline3',
+                    topic: config.topic,
+                    domains: config.domains,
+                    locations: config.locations,
+                    titles: config.titles
+                };
+                showToast('Pipeline 3 Intent started! This may take 10-15 minutes.', 'success');
+                
+                showPipelineStatus(response.job_id, 'Pipeline 3 Intent');
+                startStatusPolling(response.job_id);
+                
+            } catch (error) {
+                if (error.message.includes('BETA tier')) {
+                    showToast('Pipeline 3 requires BETA subscription. Please upgrade.', 'warning');
+                } else {
+                    showToast(error.message || 'Failed to start Pipeline 3', 'error');
+                }
+            } finally {
+                hideLoading();
+            }
+        });
+    }
+})();
+
+// Show Pipeline Status Section
+function showPipelineStatus(jobId, pipelineName) {
+    const statusSection = document.getElementById('pipelineStatusSection');
+    statusSection.style.display = 'block';
+    resetPipelineResultsDisplay();
+    
+    document.getElementById('statusJobId').textContent = `Job ID: ${jobId}`;
+    document.getElementById('statusMessage').textContent = 'Initializing pipeline...';
+    document.getElementById('statusBadge').className = 'status-badge running';
+    document.getElementById('statusBadge').textContent = 'Running';
+    document.getElementById('progressBar').style.width = '0%';
+    
+    // Scroll to status section
+    statusSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function resetPipelineResultsDisplay() {
+    const resultsSection = document.getElementById('pipelineResultsSection');
+    if (resultsSection) resultsSection.style.display = 'none';
+
+    const statDefaults = {
+        resultsTotalLeads: '0',
+        resultsWithEmail: '0',
+        resultsAvgScore: '0',
+        resultsHotHigh: '0'
+    };
+    Object.entries(statDefaults).forEach(([id, value]) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = value;
+    });
+
+    const tbody = document.getElementById('resultsTableBody');
+    if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; padding: 20px;">Waiting for the new run to finish</td></tr>';
+    }
+}
+
+// Start Status Polling
+function startStatusPolling(jobId = currentJobId) {
+    if (statusPollInterval) {
+        clearInterval(statusPollInterval);
+    }
+    
+    const polledJobId = jobId;
+    statusPollInterval = setInterval(async () => {
+        try {
+            if (currentJobId !== polledJobId) {
+                clearInterval(statusPollInterval);
+                return;
+            }
+
+            const status = await apiRequest(`/pipeline/status/${polledJobId}`);
+            updatePipelineStatus(status);
+            
+            // Stop polling if completed or failed
+            if (status.status === 'completed' || status.status === 'failed') {
+                clearInterval(statusPollInterval);
+                
+                if (status.status === 'completed') {
+                    // Load and display results
+                    loadPipelineResults(polledJobId);
+                }
+            }
+        } catch (error) {
+            console.error('Status polling error:', error);
+        }
+    }, 3000); // Poll every 3 seconds
+}
+
+// Update Pipeline Status Display
+function updatePipelineStatus(status) {
+    const statusBadge = document.getElementById('statusBadge');
+    const statusMessage = document.getElementById('statusMessage');
+    const progressBar = document.getElementById('progressBar');
+    
+    // Update badge
+    statusBadge.className = `status-badge ${status.status}`;
+    statusBadge.textContent = status.status.charAt(0).toUpperCase() + status.status.slice(1);
+    
+    // Update message
+    statusMessage.textContent = status.progress_message || `Status: ${status.status}`;
+    
+    // Update progress bar
+    progressBar.style.width = `${status.progress || 0}%`;
+    
+    // Show error if failed
+    if (status.status === 'failed' && status.error) {
+        statusMessage.textContent = status.error;
+        showToast(status.error, 'error');
+        console.error('Pipeline error:', status.error);
+    }
+}
+
+// Load and Display Pipeline Results
+async function loadPipelineResults(jobId) {
+    try {
+        showLoading();
+        
+        const response = await apiRequest(`/pipeline/results/${jobId}`);
+        
+        if (response.status !== 'completed') {
+            showToast('Results not ready yet.', 'info');
+            return;
+        }
+        
+        const results = response.results;
+        currentJobId = jobId; // Save for CSV download
+        
+        // Detect pipeline type and unified intelligence payload
+        const pipelineType = results.pipeline || '';
+        const intelligence = results.revenue_intelligence || {};
+        const intelligenceSummary = intelligence.summary || {};
+        
+        // Show results section
+        document.getElementById('pipelineResultsSection').style.display = 'block';
+        syncAutopilotOptions();
+        
+        // Unified revenue score is available for every pipeline
+        const avgScoreStat = document.getElementById('avgScoreStat');
+        const scoreColumns = document.querySelectorAll('.score-column');
+        if (avgScoreStat) avgScoreStat.style.display = '';
+        scoreColumns.forEach(el => el.style.display = '');
+        
+        // Update summary stats
+        const leads = results.leads || [];
+        const withEmail = leads.filter(l => l.email && l.email !== 'N/A').length;
+        const scores = leads.map(l => l.revenue_score || l.confidence_score || l.intent_score || 0).filter(s => s > 0);
+        const avgRaw = scores.length > 0 ? scores.reduce((a,b) => a+b, 0) / scores.length : 0;
+        // Display avg as percentage if 0-1 scale
+        const avgScore = intelligenceSummary.average_revenue_score || (avgRaw > 0 && avgRaw <= 1 ? (avgRaw * 100).toFixed(0) : avgRaw.toFixed(1));
+        const tierBreakdown = intelligenceSummary.tier_breakdown || {};
+        const hotHighCount = intelligenceSummary.hot_or_high ?? ((tierBreakdown.hot || 0) + (tierBreakdown.high || 0));
+        
+        document.getElementById('resultsTotalLeads').textContent = leads.length;
+        document.getElementById('resultsWithEmail').textContent = withEmail;
+        document.getElementById('resultsAvgScore').textContent = avgScore;
+        document.getElementById('resultsHotHigh').textContent = hotHighCount;
+        renderRevenueIntelligencePanel(intelligence, leads, pipelineType);
+        
+        // Populate table
+        const tbody = document.getElementById('resultsTableBody');
+        tbody.innerHTML = '';
+        
+        if (leads.length === 0) {
+            const reviewSignals = results.review_signals_count || (results.review_signals || []).length || 0;
+            const emptyMessage = reviewSignals > 0
+                ? `${reviewSignals} LinkedIn signal${reviewSignals === 1 ? '' : 's'} found, but none had enough contact data to show as leads yet.`
+                : 'No leads found';
+            const emptyDetail = reviewSignals > 0
+                ? 'Pipeline 3 now enriches strong authors directly and routes low-level commenters to Apollo account-level buyer search before adding a lead row.'
+                : '';
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="7" style="text-align: center; padding: 20px;">
+                        <strong>${escapeHtml(emptyMessage)}</strong>
+                        ${emptyDetail ? `<div style="margin-top: 6px; color: var(--text-muted); font-size: 13px;">${escapeHtml(emptyDetail)}</div>` : ''}
+                    </td>
+                </tr>
+            `;
+        } else {
+            leads.forEach((lead, index) => {
+                const row = document.createElement('tr');
+                const rawScore = lead.revenue_score || lead.confidence_score || lead.intent_score || 0;
+                // Display: show as percentage if 0-1 scale
+                const displayScore = rawScore > 0 && rawScore <= 1 ? (rawScore * 100).toFixed(0) : rawScore.toFixed(1);
+                const tier = lead.revenue_tier || 'low';
+                const leadStatus = lead.lead_status || lead.status || lead.lead_quality || '';
+                const statusLabel = leadStatus ? formatActionLabel(leadStatus) : '';
+                const action = lead.recommended_action || lead.next_best_action || leadStatus || 'review_lead';
+                const emailHtml = lead.email && lead.email !== 'N/A'
+                    ? escapeHtml(lead.email)
+                    : leadStatus === 'INTENT_LINKEDIN_READY'
+                        ? '<span class="tier-mini tier-medium">LinkedIn only</span>'
+                        : leadStatus === 'ACCOUNT_INTENT_ALT_CONTACT'
+                            ? '<span class="tier-mini tier-medium">Account intent</span>'
+                            : 'N/A';
+                const signalNote = lead.intent_attribution === 'account_intent' && lead.original_signal_person
+                    ? `Signal: ${lead.original_signal_person}`
+                    : statusLabel;
+                row.innerHTML = `
+                    <td>${escapeHtml(lead.name || 'N/A')}</td>
+                    <td>${escapeHtml(lead.title || 'N/A')}</td>
+                    <td>${escapeHtml(lead.company || lead.company_name || 'N/A')}</td>
+                    <td>${emailHtml}</td>
+                    <td>
+                        ${lead.linkedin_url && lead.linkedin_url !== 'N/A' 
+                            ? `<a href="${escapeAttr(lead.linkedin_url)}" target="_blank"><i class="fas fa-linkedin"></i></a>` 
+                            : 'N/A'}
+                    </td>
+                    <td class="score-column">
+                        <span class="score-badge ${getScoreClass(rawScore)}">${displayScore}</span>
+                        <span class="tier-mini tier-${tier}">${escapeHtml(tier)}</span>
+                    </td>
+                    <td>
+                        ${escapeHtml(action)}
+                        ${signalNote ? `<div style="margin-top:4px;color:var(--text-muted);font-size:12px;">${escapeHtml(signalNote)}</div>` : ''}
+                    </td>
+                `;
+                tbody.appendChild(row);
+            });
+        }
+        
+        // Scroll to results
+        document.getElementById('pipelineResultsSection').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        
+        const reviewSignals = results.review_signals_count || (results.review_signals || []).length || 0;
+        showToast(
+            leads.length > 0
+                ? `Results loaded: ${leads.length} leads found!`
+                : reviewSignals > 0
+                    ? `${reviewSignals} LinkedIn signals found; Apollo did not return contact-ready leads yet.`
+                    : 'Results loaded: no leads found.',
+            leads.length > 0 ? 'success' : 'warning'
+        );
+        
+    } catch (error) {
+        showToast('Failed to load results: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+function renderRevenueIntelligencePanel(intelligence, leads, pipelineType) {
+    const panel = document.getElementById('revenueIntelligencePanel');
+    if (!panel) return;
+
+    const summary = intelligence?.summary || {};
+    if (!summary.total_leads && !leads.length) {
+        panel.style.display = 'none';
+        return;
+    }
+
+    panel.style.display = 'block';
+    document.getElementById('riPipelineBadge').textContent = (pipelineType || 'pipeline').replace(/_/g, ' ');
+
+    const actionBreakdown = summary.next_best_action_breakdown || {};
+    const actionEntries = Object.entries(actionBreakdown);
+    document.getElementById('riActionBreakdown').innerHTML = actionEntries.length
+        ? actionEntries.map(([action, count]) => `
+            <div class="ri-breakdown-item">
+                <span>${escapeHtml(formatActionLabel(action))}</span>
+                <strong>${count}</strong>
+            </div>
+        `).join('')
+        : '<div class="ri-breakdown-item"><span>No action data yet</span><strong>0</strong></div>';
+
+    const topLeads = summary.top_leads || leads
+        .slice()
+        .sort((a, b) => (b.revenue_score || 0) - (a.revenue_score || 0))
+        .slice(0, 3);
+
+    document.getElementById('riTopLeads').innerHTML = topLeads.length
+        ? topLeads.map(lead => `
+            <div class="ri-top-lead">
+                <strong>${escapeHtml(lead.name || 'Unknown')}</strong>
+                <span>${escapeHtml(lead.company || lead.company_name || 'N/A')}</span>
+                <span class="score-badge ${getScoreClass(lead.revenue_score || 0)}">${lead.revenue_score || 0}</span>
+            </div>
+        `).join('')
+        : '';
+}
+
+function formatActionLabel(action) {
+    return String(action || '')
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, char => char.toUpperCase());
+}
+
+// Get Score Class for Badge Color
+// Supports both 0-1 scale (Pipeline 1) and 0-100 scale (Pipeline 3)
+function getScoreClass(score) {
+    // Normalize: if score is 0-1 range, convert to 0-100
+    const s = score <= 1 ? score * 100 : score;
+    if (s >= 75) return 'score-hot';
+    if (s >= 60) return 'score-high';
+    if (s >= 45) return 'score-medium';
+    return 'score-low';
+}
+
+// Download Results as CSV
+async function downloadResultsCSV() {
+    if (!currentJobId) {
+        showToast('No results to download', 'warning');
+        return;
+    }
+    
+    try {
+        showLoading();
+        
+        const response = await fetch(`${API_BASE_URL}/pipeline/results/${currentJobId}/download/csv`, {
+            method: 'GET',
+            headers: {
+                'Authorization': `Bearer ${authToken}`
+            }
+        });
+        
+        if (!response.ok) {
+            throw new Error('Failed to download CSV');
+        }
+        
+        const savedPath = response.headers.get('X-CSV-Path');
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${currentJobId}_leads.csv`;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+        
+        showToast(savedPath ? `CSV downloaded and saved to ${savedPath}` : 'CSV downloaded successfully!', 'success');
+        
+    } catch (error) {
+        showToast('Failed to download CSV: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+// View Results Modal (Optional - can expand later)
+function viewResultsModal() {
+    showToast('Detailed view coming soon! Use table for now.', 'info');
+}
+
+// Generate Email Drafts from Pipeline Results
+async function generateEmailDrafts() {
+    if (!currentJobId) {
+        showToast('No pipeline results to generate drafts from.', 'warning');
+        return;
+    }
+
+    const btn = document.getElementById('generateDraftsBtn');
+    const origText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Generating Drafts...';
+
+    try {
+        showLoading();
+
+        const icpTopic = getCurrentIcpTopic();
+
+        const response = await apiRequest('/email-drafts/generate', {
+            method: 'POST',
+            body: JSON.stringify({
+                job_id: currentJobId,
+                icp_topic: icpTopic
+            })
+        });
+
+        const drafted = response.drafted || 0;
+        const skipped = response.skipped_no_email || 0;
+        const invalid = response.invalid_email || 0;
+
+        showToast(
+            `Generated ${drafted} email drafts! (${skipped} skipped, ${invalid} invalid)`,
+            drafted > 0 ? 'success' : 'warning'
+        );
+
+        // Navigate to Email Drafts page to review
+        if (drafted > 0) {
+            const fileId = response.drafts_file
+                ? response.drafts_file.split(/[\\/]/).pop().replace(/\.json$/, '')
+                : currentJobId;
+            openDraftBatch(fileId);
+        }
+
+    } catch (error) {
+        showToast('Failed to generate drafts: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+        btn.disabled = false;
+        btn.innerHTML = origText;
+    }
+}
+
+// ==================== AUTONOMOUS WORKFLOW ====================
+
+function getCurrentIcpTopic() {
+    if (currentJobContext?.topic) {
+        return currentJobContext.topic;
+    }
+
+    const topicIds = ['p3Topic', 'p1Topic', 'p2Topic'];
+    for (const id of topicIds) {
+        const el = document.getElementById(id);
+        if (el && el.value && el.value.trim()) return el.value.trim();
+    }
+    return '';
+}
+
+function syncAutopilotOptions() {
+    const requireApproval = document.getElementById('autopilotRequireApproval');
+    const autoSend = document.getElementById('autopilotAutoSend');
+    const summary = document.getElementById('autopilotLaunchSummary');
+    if (!requireApproval || !autoSend || !summary) return;
+
+    if (requireApproval.checked) {
+        autoSend.checked = false;
+        autoSend.disabled = true;
+    } else {
+        autoSend.disabled = false;
+    }
+
+    const voiceEnabled = document.getElementById('autopilotVoiceEnabled')?.checked;
+    const emailMode = requireApproval.checked ? 'held for review' : autoSend.checked ? 'auto-sent after drafting' : 'prepared for manual send';
+    const voiceMode = voiceEnabled ? 'voice queue enabled for warm leads only' : 'voice disabled';
+    summary.textContent = `Drafts will be ${emailMode}; engagement, replies, meetings, CRM, and learning will be tracked. ${voiceMode}.`;
+}
+
+async function launchAutonomousWorkflow() {
+    if (!currentJobId) {
+        showToast('Run a pipeline and load results before launching Autopilot.', 'warning');
+        return;
+    }
+
+    const btn = document.getElementById('launchAutopilotBtn');
+    const origText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Launching...';
+
+    try {
+        showLoading();
+        const requireApproval = document.getElementById('autopilotRequireApproval')?.checked !== false;
+        const autoSend = document.getElementById('autopilotAutoSend')?.checked === true && !requireApproval;
+        const enableVoice = document.getElementById('autopilotVoiceEnabled')?.checked === true;
+        const publicBase = API_BASE_URL.replace(/\/api$/, '');
+
+        const response = await apiRequest('/autonomous-workflows/start', {
+            method: 'POST',
+            body: JSON.stringify({
+                job_id: currentJobId,
+                icp_topic: getCurrentIcpTopic(),
+                generate_email: true,
+                require_approval: requireApproval,
+                auto_send_email: autoSend,
+                enable_voice_assistant: enableVoice,
+                voice_provider: 'twilio_openai_realtime',
+                voice_min_revenue_score: 72,
+                public_base_url: publicBase
+            })
+        });
+
+        currentAutonomousWorkflow = response.workflow;
+        showToast('Autopilot workflow created.', 'success');
+        showPage('autonomous');
+    } catch (error) {
+        showToast('Failed to launch Autopilot: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+        btn.disabled = false;
+        btn.innerHTML = origText;
+    }
+}
+
+async function loadAutonomousWorkflows() {
+    const container = document.getElementById('autonomousWorkflowList');
+    if (!container) return;
+
+    try {
+        const response = await apiRequest('/autonomous-workflows');
+        const workflows = response.workflows || [];
+        renderAutonomousWorkflows(workflows);
+    } catch (error) {
+        container.innerHTML = `<p style="text-align:center; color:var(--text-muted); padding:40px 0;">Failed to load Autopilot workflows.</p>`;
+        showToast('Failed to load Autopilot workflows: ' + error.message, 'error');
+    }
+}
+
+function renderAutonomousWorkflows(workflows) {
+    const container = document.getElementById('autonomousWorkflowList');
+    if (!container) return;
+
+    if (!workflows.length) {
+        container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:40px 0;">Launch Autopilot from a completed pipeline result to create a workflow.</p>';
+        return;
+    }
+
+    container.innerHTML = workflows.map(renderAutonomousWorkflowCard).join('');
+}
+
+function renderAutonomousWorkflowCard(workflow) {
+    const summary = workflow.summary || {};
+    const engagement = summary.engagement || {};
+    const stages = workflow.stages || [];
+    const leads = workflow.leads || [];
+    const voiceBreakdown = summary.voice_status_breakdown || {};
+    const voiceEnabled = workflow.voice_enabled || workflow.config?.enable_voice_assistant;
+    const created = workflow.created_at ? new Date(workflow.created_at).toLocaleString() : '';
+    const leadOptions = leads.slice(0, 25).map(lead =>
+        `<option value="${escapeAttr(lead.lead_key || '')}">${escapeHtml(lead.name || 'Unknown')} - ${escapeHtml(lead.company || 'N/A')}</option>`
+    ).join('');
+
+    return `
+        <div class="autonomous-workflow-card">
+            <div class="workflow-card-header">
+                <div>
+                    <h3>${escapeHtml(workflow.id)}</h3>
+                    <p>${escapeHtml(workflow.config?.pipeline_type || workflow.job_id || '')} · ${escapeHtml(created)}</p>
+                </div>
+                <span class="workflow-status-badge status-${escapeAttr(workflow.status || 'ready')}">${escapeHtml(formatActionLabel(workflow.status || 'ready'))}</span>
+            </div>
+
+            <div class="workflow-summary-grid">
+                <div><strong>${summary.total_leads || 0}</strong><span>Leads</span></div>
+                <div><strong>${summary.with_email || 0}</strong><span>With Email</span></div>
+                <div><strong>${summary.average_revenue_score || 0}</strong><span>Avg Score</span></div>
+                <div><strong>${engagement.opens || 0}/${engagement.clicks || 0}/${engagement.replies || 0}</strong><span>Open/Click/Reply</span></div>
+            </div>
+
+            <div class="workflow-stage-list">
+                ${stages.map(stage => `
+                    <div class="workflow-stage status-${escapeAttr(stage.status || 'pending')}">
+                        <span>${escapeHtml(stage.label)}</span>
+                        <small>${escapeHtml(stage.detail || stage.status || '')}</small>
+                    </div>
+                `).join('')}
+            </div>
+
+            <div class="workflow-actions-row">
+                <button class="btn btn-secondary" onclick="refreshAutonomousWorkflow('${escapeAttr(workflow.id)}')">
+                    <i class="fas fa-sync-alt"></i> Refresh
+                </button>
+                <button class="btn btn-secondary" onclick="toggleVoiceAssistant('${escapeAttr(workflow.id)}', ${voiceEnabled ? 'false' : 'true'})">
+                    <i class="fas fa-phone-volume"></i> ${voiceEnabled ? 'Disable Voice' : 'Enable Voice'}
+                </button>
+                ${workflow.draft_file_id ? `
+                    <button class="btn btn-secondary" onclick="openDraftBatch('${escapeAttr(workflow.draft_file_id)}')">
+                        <i class="fas fa-envelope-open-text"></i> Drafts
+                    </button>
+                ` : ''}
+            </div>
+
+            <div class="voice-status-line">
+                <strong>Voice:</strong>
+                ${Object.entries(voiceBreakdown).map(([key, count]) => `<span>${escapeHtml(formatActionLabel(key))}: ${count}</span>`).join('') || '<span>Disabled</span>'}
+            </div>
+
+            <div class="reply-classifier-panel">
+                <label>Classify Reply</label>
+                <div class="reply-classifier-controls">
+                    <select id="replyLead-${escapeAttr(workflow.id)}">${leadOptions}</select>
+                    <textarea id="replyBody-${escapeAttr(workflow.id)}" placeholder="Paste a prospect reply"></textarea>
+                    <button class="btn btn-primary" onclick="classifyWorkflowReply('${escapeAttr(workflow.id)}')">
+                        <i class="fas fa-brain"></i> Classify
+                    </button>
+                </div>
+                <div id="replyResult-${escapeAttr(workflow.id)}" class="reply-result"></div>
+            </div>
+        </div>
+    `;
+}
+
+async function refreshAutonomousWorkflow(workflowId) {
+    try {
+        const response = await apiRequest(`/autonomous-workflows/${workflowId}`);
+        currentAutonomousWorkflow = response.workflow;
+        await loadAutonomousWorkflows();
+        showToast('Workflow refreshed.', 'success');
+    } catch (error) {
+        showToast('Failed to refresh workflow: ' + error.message, 'error');
+    }
+}
+
+async function toggleVoiceAssistant(workflowId, enableVoice) {
+    try {
+        showLoading();
+        const response = await apiRequest(`/autonomous-workflows/${workflowId}/voice/queue`, {
+            method: 'POST',
+            body: JSON.stringify({
+                enable_voice: enableVoice,
+                voice_min_revenue_score: 72,
+                voice_provider: 'twilio_openai_realtime'
+            })
+        });
+        currentAutonomousWorkflow = response.workflow;
+        renderAutonomousWorkflows([response.workflow]);
+        showToast(enableVoice ? 'Voice assistant enabled for warm leads.' : 'Voice assistant disabled.', 'success');
+    } catch (error) {
+        showToast('Voice update failed: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
+}
+
+async function classifyWorkflowReply(workflowId) {
+    const leadKey = document.getElementById(`replyLead-${workflowId}`)?.value;
+    const body = document.getElementById(`replyBody-${workflowId}`)?.value || '';
+    const resultEl = document.getElementById(`replyResult-${workflowId}`);
+    if (!leadKey || !body.trim()) {
+        showToast('Select a lead and paste a reply first.', 'warning');
+        return;
+    }
+
+    try {
+        const response = await apiRequest('/replies/classify', {
+            method: 'POST',
+            body: JSON.stringify({
+                workflow_id: workflowId,
+                lead_key: leadKey,
+                body
+            })
+        });
+        const c = response.classification || {};
+        if (resultEl) {
+            resultEl.innerHTML = `
+                <span class="workflow-status-badge status-${escapeAttr(c.intent || 'unknown')}">${escapeHtml(formatActionLabel(c.intent || 'unknown'))}</span>
+                <span>${escapeHtml(c.sentiment || 'neutral')} · confidence ${escapeHtml(String(c.confidence || 0))}</span>
+                <span>Next: ${escapeHtml(formatActionLabel(c.next_action || 'manual_review'))}</span>
+            `;
+        }
+        await loadAutonomousWorkflows();
+    } catch (error) {
+        showToast('Reply classification failed: ' + error.message, 'error');
+    }
+}
+
+async function loadVoiceAssistantFlow() {
+    const panel = document.getElementById('voiceFlowPanel');
+    if (!panel) return;
+    try {
+        const flow = await apiRequest('/voice-assistant/recommended-flow');
+        panel.style.display = 'block';
+        panel.innerHTML = `
+            <div class="voice-flow-header">
+                <h3><i class="fas fa-phone-volume"></i> Optional Voice Assistant Flow</h3>
+                <span>${escapeHtml(flow.recommended_provider || 'voice provider')}</span>
+            </div>
+            <div class="voice-rule-list">
+                ${(flow.warm_lead_rules || []).map(rule => `<div>${escapeHtml(rule)}</div>`).join('')}
+            </div>
+            <div class="voice-flow-steps">
+                ${(flow.stages || []).map(stage => `
+                    <div>
+                        <strong>${escapeHtml(formatActionLabel(stage.key || 'step'))}</strong>
+                        <span>${escapeHtml(stage.label || '')}</span>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    } catch (error) {
+        showToast('Failed to load voice flow: ' + error.message, 'error');
+    }
+}
+
+async function openDraftBatch(fileId) {
+    showPage('emailDrafts');
+    setTimeout(async () => {
+        const select = document.getElementById('draftBatchSelect');
+        if (select) {
+            await loadDraftBatches();
+            select.value = fileId;
+            await loadDraftBatch();
+        }
+    }, 100);
+}
+
+
+// ==================== EMAIL DRAFTS PAGE ====================
+
+let currentDraftFileId = null;
+let currentDrafts = [];
+
+async function loadDraftBatches() {
+    try {
+        const response = await apiRequest('/email-drafts');
+        const select = document.getElementById('draftBatchSelect');
+        select.innerHTML = '';
+
+        const batches = response.batches || [];
+        if (batches.length === 0) {
+            select.innerHTML = '<option value="">No draft batches found</option>';
+            document.getElementById('sendAllBtn').disabled = true;
+            return;
+        }
+
+        batches.forEach((batchId, idx) => {
+            const opt = document.createElement('option');
+            opt.value = batchId;
+            // Show a friendly name
+            opt.textContent = batchId.replace(/^drafts_/, 'Batch ').replace(/_/g, ' ');
+            if (idx === 0) opt.selected = true;
+            select.appendChild(opt);
+        });
+
+        // Auto-load the newest batch
+        currentDraftFileId = batches[0];
+        loadDraftBatch();
+    } catch (error) {
+        showToast('Failed to load draft batches: ' + error.message, 'error');
+    }
+}
+
+async function loadDraftBatch() {
+    const select = document.getElementById('draftBatchSelect');
+    const fileId = select.value;
+    if (!fileId) return;
+
+    currentDraftFileId = fileId;
+
+    try {
+        showLoading();
+        const response = await apiRequest(`/email-drafts/${fileId}`);
+        currentDrafts = response.drafts || [];
+        renderDrafts(currentDrafts);
+        updateDraftStats(currentDrafts);
+    } catch (error) {
+        showToast('Failed to load drafts: ' + error.message, 'error');
+        document.getElementById('draftsContainer').innerHTML =
+            '<p style="text-align:center; color:var(--text-muted); padding:40px 0;">Failed to load drafts.</p>';
+    } finally {
+        hideLoading();
+    }
+}
+
+function updateDraftStats(drafts) {
+    const statsBar = document.getElementById('draftsStats');
+    if (!drafts.length) {
+        statsBar.style.display = 'none';
+        return;
+    }
+    statsBar.style.display = '';
+
+    const total = drafts.length;
+    const pending = drafts.filter(d => d.status === 'draft').length;
+    const sent = drafts.filter(d => d.status === 'sent').length;
+    const failed = drafts.filter(d => d.status === 'failed' || d.status === 'invalid_email').length;
+
+    document.getElementById('draftsTotalCount').textContent = total;
+    document.getElementById('draftsPendingCount').textContent = pending;
+    document.getElementById('draftsSentCount').textContent = sent;
+    document.getElementById('draftsFailedCount').textContent = failed;
+
+    document.getElementById('sendAllBtn').disabled = pending === 0;
+}
+
+function getIntentScoreClass(score) {
+    if (score >= 80) return 'score-hot';
+    if (score >= 65) return 'score-high';
+    if (score >= 45) return 'score-medium';
+    return 'score-low';
+}
+
+function renderDrafts(drafts) {
+    const container = document.getElementById('draftsContainer');
+
+    if (!drafts.length) {
+        container.innerHTML = '<p style="text-align:center; color:var(--text-muted); padding:40px 0;">No drafts in this batch.</p>';
+        return;
+    }
+
+    container.innerHTML = drafts.map((d, idx) => {
+        const isSent = d.status === 'sent';
+        const isInvalid = d.status === 'invalid_email';
+        const isFailed = d.status === 'failed';
+        const disabled = isSent ? 'disabled' : '';
+        const cardClass = isSent ? 'draft-sent' : isFailed ? 'draft-failed' : isInvalid ? 'draft-invalid' : '';
+        const scoreClass = getIntentScoreClass(d.score || d.intent_score || 0);
+        const scoreVal = d.score || d.intent_score || 0;
+        const pipelineLabel = d.pipeline_source ? `<span class="draft-pipeline-badge">${d.pipeline_source.replace('pipeline', 'P')}</span>` : '';
+
+        return `
+        <div class="draft-card ${cardClass}" id="draft-${d.id}">
+            <div class="draft-header">
+                <div class="draft-lead-info">
+                    <h3>${escapeHtml(d.lead_name || 'Unknown')}</h3>
+                    <div class="draft-meta">
+                        <span><i class="fas fa-briefcase"></i> ${escapeHtml(d.lead_title || 'N/A')}</span>
+                        <span><i class="fas fa-building"></i> ${escapeHtml(d.lead_company || 'N/A')}</span>
+                        <span><i class="fas fa-envelope"></i> ${escapeHtml(d.to_email || 'N/A')}</span>
+                        ${d.linkedin_url ? `<a href="${d.linkedin_url}" target="_blank" style="color:var(--info);"><i class="fab fa-linkedin"></i> Profile</a>` : ''}
+                        <span class="draft-intent-badge ${scoreClass}"><i class="fas fa-fire"></i> ${scoreVal}</span>
+                        ${pipelineLabel}
+                    </div>
+                </div>
+                <span class="draft-status-badge status-${d.status}">${d.status.replace('_', ' ')}</span>
+            </div>
+
+            <div class="draft-fields">
+                <div class="draft-field">
+                    <label>Subject</label>
+                    <input type="text" id="subject-${d.id}" value="${escapeAttr(d.subject || '')}" ${disabled} />
+                </div>
+                <div class="draft-field">
+                    <label>Body</label>
+                    <textarea id="body-${d.id}" ${disabled}>${escapeHtml(d.body || '')}</textarea>
+                </div>
+            </div>
+
+            <div class="draft-actions">
+                ${isSent ? '<span class="send-status"><i class="fas fa-check-circle"></i> Sent</span>' : ''}
+                ${isFailed && d.error ? `<span class="send-error"><i class="fas fa-exclamation-triangle"></i> ${escapeHtml(d.error)}</span>` : ''}
+                ${isInvalid ? `<span class="send-error"><i class="fas fa-exclamation-triangle"></i> ${escapeHtml(d.error || 'Invalid email')}</span>` : ''}
+                ${!isSent && !isInvalid ? `
+                    <button class="btn btn-secondary" onclick="saveDraft('${d.id}')">
+                        <i class="fas fa-save"></i> Save
+                    </button>
+                    <button class="btn btn-primary" onclick="sendOneDraft('${d.id}')">
+                        <i class="fas fa-paper-plane"></i> Send
+                    </button>
+                ` : ''}
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+function escapeAttr(text) {
+    return text.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+async function saveDraft(draftId) {
+    const subject = document.getElementById(`subject-${draftId}`).value;
+    const body = document.getElementById(`body-${draftId}`).value;
+
+    try {
+        await apiRequest(`/email-drafts/${currentDraftFileId}/${draftId}`, {
+            method: 'PUT',
+            body: JSON.stringify({ subject, body })
+        });
+        showToast('Draft saved!', 'success');
+    } catch (error) {
+        showToast('Failed to save draft: ' + error.message, 'error');
+    }
+}
+
+async function sendOneDraft(draftId) {
+    // Save latest edits first
+    const subject = document.getElementById(`subject-${draftId}`).value;
+    const body = document.getElementById(`body-${draftId}`).value;
+
+    try {
+        showLoading();
+
+        // Save edits
+        await apiRequest(`/email-drafts/${currentDraftFileId}/${draftId}`, {
+            method: 'PUT',
+            body: JSON.stringify({ subject, body })
+        });
+
+        // Send
+        const result = await apiRequest(`/email-drafts/${currentDraftFileId}/${draftId}/send`, {
+            method: 'POST'
+        });
+
+        showToast(result.message || 'Email sent!', 'success');
+
+        // Refresh the batch to reflect new status
+        await loadDraftBatch();
+        if (currentAutonomousWorkflow) {
+            await loadAutonomousWorkflows();
+        }
+
+    } catch (error) {
+        showToast('Send failed: ' + error.message, 'error');
+        await loadDraftBatch();
+    } finally {
+        hideLoading();
+    }
+}
+
+async function sendAllVisibleDrafts() {
+    if (!currentDraftFileId) return;
+    if (!confirm('Send ALL pending drafts? This will email every unsent draft in this batch.')) return;
+
+    try {
+        showLoading();
+        const result = await apiRequest(`/email-drafts/${currentDraftFileId}/send-all`, {
+            method: 'POST'
+        });
+
+        showToast(`Sent: ${result.sent}, Failed: ${result.failed}, Skipped: ${result.skipped}`, 'success');
+        await loadDraftBatch();
+        if (currentAutonomousWorkflow) {
+            await loadAutonomousWorkflows();
+        }
+    } catch (error) {
+        showToast('Send all failed: ' + error.message, 'error');
+    } finally {
+        hideLoading();
+    }
+}

@@ -1,0 +1,134 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual Environment
+.venv/
+venv/
+ENV/
+env/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment variables (NEVER COMMIT!)
+.env
+.env.local
+.env.production
+*.env
+
+# Databases (local development only)
+*.db
+*.sqlite
+*.sqlite3
+users.db
+leads.db
+api/users.db
+api/leads.db
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Test files
+test_*.py
+*_test.py
+pytest_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Jupyter
+*.ipynb_checkpoints
+.ipynb_checkpoints/
+
+# Data files (generated at runtime)
+*.json
+!package.json
+!requirements.json
+*.csv
+*.txt
+!requirements.txt
+!knowledge_base.txt
+trained_agents_data.pkl
+telemetry_*.json
+*_results.json
+*_leads.json
+*_leads.csv
+
+# Documentation (optional - keep in repo if needed)
+# *.md
+
+# Old/Legacy system (if not needed)
+archive/
+restore_runner/
+
+# Build artifacts
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Frontend build artifacts (if using build tools)
+node_modules/
+dist/
+build/
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Backup files
+*.bak
+*.backup
+*.old
+*~
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Editor backups
+*.swp
+*.swo
+.~*
+
+# Deployment
+.vercel
+.netlify
+.railway
+
+# Secrets (CRITICAL - NEVER COMMIT!)
+*secret*
+*SECRET*
+*_key.txt
+*.pem
+*.key
+*credentials*
