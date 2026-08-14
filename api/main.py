@@ -43,15 +43,20 @@ sys.path.append(str(Path(__file__).parent.parent / 'backend' / 'app' / 'core'))
 sys.path.append(str(Path(__file__).parent.parent / 'archive'))
 
 # Import core modules (REQUIRED)
-from data_models import LeadProfile
-import database
-import subscription_manager
-import config
-from revenue_intelligence import attach_revenue_intelligence
-import autonomous_workflow
+from backend.app.core.data_models import LeadProfile
+from backend.app.core import database
+from backend.app.core import subscription_manager
+from backend.app.core import config
+from backend.app.core.revenue_intelligence import attach_revenue_intelligence
+from backend.app.core import autonomous_workflow
+from backend.app.core.company_intelligence import (
+    CompanyIntelligenceStore,
+    enrich_results_with_company_intelligence,
+    init_company_intelligence_db,
+)
 
 # Import Lead Reservation System
-from lead_reservation_system import (
+from backend.app.core.lead_reservation_system import (
     LeadReservationSystem,
     ICPParams,
     check_leads_before_pipeline,
@@ -108,6 +113,7 @@ async def lifespan(app: FastAPI):
     init_users_db()
     init_pipeline_jobs_db()
     autonomous_workflow.init_autonomous_workflow_db()
+    init_company_intelligence_db()
     database.init_db()
     subscription_manager.init_subscription_db()
     
@@ -266,6 +272,7 @@ def init_pipeline_jobs_db():
 init_users_db()
 init_pipeline_jobs_db()
 autonomous_workflow.init_autonomous_workflow_db()
+init_company_intelligence_db()
 database.init_db()
 
 # ==================== PYDANTIC MODELS ====================
@@ -382,6 +389,37 @@ class VoiceQueueRequest(BaseModel):
     enable_voice: bool = True
     voice_min_revenue_score: int = Field(default=72, ge=0, le=100)
     voice_provider: str = Field(default="twilio_openai_realtime")
+
+
+class CompanyResearchRequest(BaseModel):
+    name: Optional[str] = None
+    domain: Optional[str] = None
+    industry: Optional[str] = None
+    description: Optional[str] = None
+    topic: Optional[str] = None
+    location: Optional[str] = None
+
+
+class LeadDiscoveryRequest(BaseModel):
+    pipeline_type: str = Field(default="verified", description="verified, volume, or intent")
+    topic: str = Field(..., description="Industry, problem, or buying-intent topic")
+    domains: str = Field(..., description="Comma-separated industries/domains")
+    locations: str = Field(default="United States", description="Comma-separated target locations")
+    titles: str = Field(default="CEO, Founder, VP Sales", description="Comma-separated buyer titles")
+    num_leads: Optional[int] = Field(default=None, ge=1, le=500)
+    num_companies: Optional[int] = Field(default=None, ge=1, le=50)
+    verify_intent: bool = Field(default=False)
+
+
+class LeadScoringRequest(BaseModel):
+    lead: Optional[Dict[str, Any]] = None
+    leads: Optional[List[Dict[str, Any]]] = None
+    icp_config: Optional[Dict[str, Any]] = None
+
+
+class OutreachGenerateRequest(BaseModel):
+    lead: Dict[str, Any]
+    icp_topic: Optional[str] = ""
 
 
 class MeetingBookingRequest(BaseModel):
@@ -2033,7 +2071,7 @@ def update_job_status(job_id: str, status: str, progress: int = None, message: s
                 cursor.execute("SELECT config FROM pipeline_jobs WHERE id = ?", (job_id,))
                 job = cursor.fetchone()
                 job_config = _parse_job_config({"config": job[0]}) if job else {}
-                results = _ensure_revenue_intelligence(results, job_config)
+                results = _ensure_revenue_intelligence(results, job_config, job_id=job_id)
             updates.append("results = ?")
             values.append(json.dumps(results))
         if error:
@@ -2079,19 +2117,35 @@ def _safe_legacy_leads_by_pipeline_source(pipeline_source: str) -> List[Any]:
         logger.debug(f"Legacy lead table unavailable for {pipeline_source}: {exc}")
         return []
 
-def _ensure_revenue_intelligence(results: Dict, job_config: Optional[Dict] = None) -> Dict:
-    """Attach unified revenue intelligence if a result payload does not have it yet."""
+def _ensure_company_intelligence(
+    results: Dict,
+    job_config: Optional[Dict] = None,
+    job_id: Optional[str] = None,
+) -> Dict:
+    """Attach canonical company profiles to pipeline lead results."""
     if not results:
         return {}
-    leads = results.get("leads", []) or []
-    intelligence = results.get("revenue_intelligence") if isinstance(results.get("revenue_intelligence"), dict) else {}
-    intelligence_summary = intelligence.get("summary") if isinstance(intelligence.get("summary"), dict) else {}
-    if leads and intelligence and intelligence_summary.get("total_leads") == len(leads) and all(
-        isinstance(lead, dict) and "revenue_score" in lead
-        for lead in leads
-    ):
+    try:
+        return enrich_results_with_company_intelligence(
+            results,
+            icp_config=job_config or {},
+            job_id=job_id,
+        )
+    except Exception as exc:
+        logger.warning(f"Company intelligence enrichment skipped: {exc}")
         return results
-    return attach_revenue_intelligence(results, icp_config=job_config or {})
+
+
+def _ensure_revenue_intelligence(
+    results: Dict,
+    job_config: Optional[Dict] = None,
+    job_id: Optional[str] = None,
+) -> Dict:
+    """Attach company-aware revenue intelligence to a result payload."""
+    if not results:
+        return {}
+    company_results = _ensure_company_intelligence(results, job_config, job_id)
+    return attach_revenue_intelligence(company_results, icp_config=job_config or {})
 
 
 def _lead_identity_key(lead: Dict[str, Any]) -> str:
@@ -2298,7 +2352,7 @@ def _completed_job_leads_for_user(user_id: int, pipeline_type: str, limit: int =
     cards = []
     for job in jobs:
         job_config = _parse_job_config(job)
-        results = _ensure_revenue_intelligence(_parse_job_results(job), job_config)
+        results = _ensure_revenue_intelligence(_parse_job_results(job), job_config, job_id=job["id"])
         for index, lead in enumerate(results.get("leads", []) or []):
             if isinstance(lead, dict):
                 if pipeline_type == "pipeline1" and not _pipeline1_job_lead_is_displayable(lead, job_config):
@@ -2334,6 +2388,8 @@ def _csv_safe_value(value: Any) -> Any:
 
 def _flatten_lead_for_csv(lead: Dict[str, Any]) -> Dict[str, Any]:
     company = lead.get("company")
+    company_profile = lead.get("company_profile") if isinstance(lead.get("company_profile"), dict) else {}
+    company_intel = lead.get("company_intelligence") if isinstance(lead.get("company_intelligence"), dict) else {}
     if isinstance(company, dict):
         company_name = company.get("name") or company.get("company_name") or ""
         company_domain = company.get("domain") or company.get("primary_domain") or ""
@@ -2342,6 +2398,8 @@ def _flatten_lead_for_csv(lead: Dict[str, Any]) -> Dict[str, Any]:
         company_name = company or lead.get("company_name") or ""
         company_domain = lead.get("company_domain") or lead.get("domain") or ""
         company_industry = lead.get("industry") or lead.get("company_industry") or ""
+    company_domain = company_domain or company_profile.get("primary_domain") or ""
+    company_industry = company_industry or company_profile.get("industry") or company_intel.get("industry") or ""
 
     row = {
         "name": lead.get("name") or lead.get("contact_name") or "",
@@ -2366,6 +2424,13 @@ def _flatten_lead_for_csv(lead: Dict[str, Any]) -> Dict[str, Any]:
         "signal_type": lead.get("signal_type") or "",
         "signal_description": lead.get("signal_description") or "",
         "evidence_url": lead.get("evidence_url") or "",
+        "company_id": lead.get("company_id") or company_profile.get("id") or "",
+        "company_description": company_profile.get("description") or company_intel.get("description") or "",
+        "company_business_model": company_profile.get("business_model") or company_intel.get("business_model") or "",
+        "company_technologies": company_profile.get("technologies") or company_intel.get("technologies") or [],
+        "company_classifications": company_profile.get("classifications") or company_intel.get("classifications") or [],
+        "company_signals": company_profile.get("signals") or company_intel.get("signals") or [],
+        "company_confidence": company_profile.get("confidence") or company_intel.get("confidence") or "",
     }
     for key, value in lead.items():
         row.setdefault(key, _csv_safe_value(value))
@@ -2447,6 +2512,10 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
                 'name': _extract_p1(lead, 'name') or 'N/A',
                 'title': _extract_p1(lead, 'title') or 'N/A',
                 'company': _extract_p1(lead, 'company_name', 'company_name') or 'N/A',
+                'company_domain': _extract_p1(lead, 'company_domain') or _extract_p1(lead, 'website') or '',
+                'industry': _extract_p1(lead, 'industry') or _extract_p1(lead, 'company_industry') or '',
+                'company_description': _extract_p1(lead, 'company_description') or '',
+                'company_raw_evidence': _extract_p1(lead, 'company_raw_evidence') or '',
                 'email': _extract_p1(lead, 'email') or 'N/A',
                 'linkedin_url': _recover_p1_linkedin_url(lead),
                 'confidence_score': lead.get('confidence_score', 0),
@@ -2456,6 +2525,7 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
                 'lead_status': _extract_p1(lead, 'lead_status') or 'assisted_review',
                 'signal_type': _extract_p1(lead, 'signal_type') or None,
                 'signal_description': _extract_p1(lead, 'signal_description') or None,
+                'evidence_url': _extract_p1(lead, 'evidence_url') or _extract_p1(lead, 'signal_evidence_url') or None,
                 'validation_status': _extract_p1(lead, 'validation_status') or None,
                 'icp_title_match_type': lead.get('icp_title_match_type') or _extract_p1(lead, 'icp_title_match_type') or None,
                 'icp_context_match': bool(lead.get('icp_context_match') or _extract_p1(lead, 'icp_context_match')),
@@ -2529,6 +2599,10 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
                         else lead.get('company')
                     )
                 ) or 'N/A',
+                'company_domain': (
+                    lead.get('company', {}).get('domain') if isinstance(lead, dict) and isinstance(lead.get('company'), dict)
+                    else (lead.get('company_domain') if isinstance(lead, dict) else '')
+                ) or '',
                 'email': (getattr(lead.decision_maker, 'email', None) if hasattr(lead, 'decision_maker') else lead.get('email')) or 'N/A',
                 'linkedin_url': (getattr(lead.decision_maker, 'linkedin_url', None) if hasattr(lead, 'decision_maker') else lead.get('linkedin_url')) or '',
                 'industry': (
@@ -2538,6 +2612,10 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
                         else lead.get('industry')
                     )
                 ) or 'N/A',
+                'company_size': (
+                    lead.get('company', {}).get('size') if isinstance(lead, dict) and isinstance(lead.get('company'), dict)
+                    else (lead.get('company_size') if isinstance(lead, dict) else '')
+                ) or '',
                 'confidence_score': lead.get('confidence_score', 0) if isinstance(lead, dict) else 0,
                 'intent_verified': lead.get('intent_verified', False) if isinstance(lead, dict) else False,
                 'intent_score': lead.get('intent_score', 0) if isinstance(lead, dict) else 0,
@@ -2812,6 +2890,118 @@ async def execute_pipeline3(
         logger.error(f"Execute Pipeline 3 error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@app.post("/api/leads/discover", response_model=PipelineJobResponse)
+async def discover_company_aware_leads(
+    request: LeadDiscoveryRequest,
+    user: Dict = Depends(get_current_user)
+):
+    """DOCX-compatible discovery endpoint backed by the existing three pipelines."""
+    pipeline_type = (request.pipeline_type or "verified").strip().lower()
+    try:
+        if pipeline_type in {"verified", "pipeline1", "quality"}:
+            return await execute_pipeline1(
+                Pipeline1Config(
+                    topic=request.topic,
+                    domains=request.domains,
+                    locations=request.locations,
+                    titles=request.titles,
+                    num_companies=max(1, min(int(request.num_companies or request.num_leads or 5), 10)),
+                ),
+                user=user,
+            )
+        if pipeline_type in {"volume", "pipeline2", "apollo"}:
+            return await execute_pipeline2(
+                Pipeline2Config(
+                    topic=request.topic,
+                    domains=request.domains,
+                    locations=request.locations,
+                    titles=request.titles,
+                    num_leads=max(50, min(int(request.num_leads or 100), 500)),
+                    verify_intent=request.verify_intent,
+                ),
+                user=user,
+            )
+        if pipeline_type in {"intent", "pipeline3", "linkedin"}:
+            requested_leads = request.num_leads
+            if requested_leads is not None:
+                requested_leads = max(10, min(int(requested_leads), 100))
+            return await execute_pipeline3(
+                Pipeline3Config(
+                    topic=request.topic,
+                    domains=request.domains,
+                    locations=request.locations,
+                    titles=request.titles,
+                    num_leads=requested_leads,
+                ),
+                user=user,
+            )
+        raise HTTPException(status_code=400, detail="pipeline_type must be verified, volume, or intent")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Company-aware lead discovery error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/leads/score")
+async def score_company_aware_leads(
+    request: LeadScoringRequest,
+    user: Dict = Depends(get_current_user)
+):
+    """Score supplied lead records with company intelligence and revenue intelligence."""
+    leads = request.leads if request.leads is not None else ([request.lead] if request.lead else [])
+    leads = [lead for lead in leads if isinstance(lead, dict)]
+    if not leads:
+        raise HTTPException(status_code=400, detail="Provide lead or leads")
+    try:
+        results = _ensure_revenue_intelligence(
+            {
+                "pipeline": "manual_company_aware_scoring",
+                "leads": leads,
+            },
+            request.icp_config or {},
+            job_id=f"manual_score_user_{user['id']}",
+        )
+        return {
+            "status": "success",
+            "revenue_intelligence": results.get("revenue_intelligence", {}),
+            "company_intelligence": results.get("company_intelligence", {}),
+            "leads": results.get("leads", []),
+        }
+    except Exception as e:
+        logger.error(f"Company-aware lead scoring error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/outreach/generate")
+async def generate_company_aware_outreach(
+    request: OutreachGenerateRequest,
+    user: Dict = Depends(get_current_user)
+):
+    """Generate outreach using the existing email generator plus enriched company context."""
+    try:
+        enriched = _ensure_revenue_intelligence(
+            {
+                "pipeline": "manual_company_aware_outreach",
+                "leads": [request.lead],
+            },
+            {"topic": request.icp_topic or ""},
+            job_id=f"manual_outreach_user_{user['id']}",
+        )
+        lead = (enriched.get("leads") or [request.lead])[0]
+        from backend.app.pipeline3.email_outreach import OutreachEmailGenerator
+
+        draft = OutreachEmailGenerator().generate(lead, icp_topic=request.icp_topic or "")
+        return {
+            "status": "success",
+            "lead": lead,
+            "draft": draft,
+        }
+    except Exception as e:
+        logger.error(f"Company-aware outreach generation error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/pipeline/status/{job_id}")
 async def get_pipeline_job_status(
     job_id: str,
@@ -2880,7 +3070,7 @@ async def get_pipeline_results(
                 'progress_message': job['progress_message']
             }
         
-        results = _ensure_revenue_intelligence(_parse_job_results(job), _parse_job_config(job))
+        results = _ensure_revenue_intelligence(_parse_job_results(job), _parse_job_config(job), job_id=job["id"])
         
         return {
             'status': 'completed',
@@ -2974,7 +3164,7 @@ async def get_revenue_intelligence(
                 'progress_message': job['progress_message']
             }
 
-        results = _ensure_revenue_intelligence(_parse_job_results(job), _parse_job_config(job))
+        results = _ensure_revenue_intelligence(_parse_job_results(job), _parse_job_config(job), job_id=job["id"])
         return {
             'status': 'completed',
             'job_id': job['id'],
@@ -2989,6 +3179,162 @@ async def get_revenue_intelligence(
     except Exception as e:
         logger.error(f"Get revenue intelligence error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/companies")
+async def list_company_profiles(
+    limit: int = 50,
+    user: Dict = Depends(get_current_user)
+):
+    """List canonical company profiles generated by pipeline runs."""
+    try:
+        store = CompanyIntelligenceStore()
+        return {
+            "status": "success",
+            "companies": store.list_profiles(limit=limit),
+        }
+    except Exception as e:
+        logger.error(f"List company profiles error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/companies/research")
+async def research_company_profile(
+    request: CompanyResearchRequest,
+    user: Dict = Depends(get_current_user)
+):
+    """Create or refresh a company profile from supplied company evidence."""
+    if not (request.name or request.domain):
+        raise HTTPException(status_code=400, detail="Company name or domain is required")
+    try:
+        seed_lead = {
+            "company": request.name or "",
+            "company_name": request.name or "",
+            "company_domain": request.domain or "",
+            "industry": request.industry or "",
+            "company_description": request.description or "",
+            "location": request.location or "",
+            "signal_type": "manual_company_research",
+            "signal_description": request.description or f"Manual research seed for {request.name or request.domain}",
+        }
+        enriched = enrich_results_with_company_intelligence(
+            {
+                "pipeline": "company_research",
+                "leads": [seed_lead],
+            },
+            icp_config={
+                "topic": request.topic or "",
+                "domains": request.industry or "",
+                "locations": request.location or "",
+            },
+            user_id=user["id"],
+        )
+        lead = (enriched.get("leads") or [{}])[0]
+        return {
+            "status": "success",
+            "company": lead.get("company_profile"),
+            "company_intelligence": lead.get("company_intelligence"),
+        }
+    except Exception as e:
+        logger.error(f"Research company profile error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/companies/{company_id}")
+async def get_company_profile(
+    company_id: str,
+    user: Dict = Depends(get_current_user)
+):
+    """Return a rich company profile with signals, contacts, sources, and classifications."""
+    try:
+        profile = CompanyIntelligenceStore().get_profile(company_id)
+        if not profile:
+            raise HTTPException(status_code=404, detail="Company profile not found")
+        return {
+            "status": "success",
+            "company": profile,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Get company profile error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/companies/{company_id}/enrich")
+async def refresh_company_profile(
+    company_id: str,
+    user: Dict = Depends(get_current_user)
+):
+    """Refresh a company profile from currently stored evidence."""
+    try:
+        store = CompanyIntelligenceStore()
+        profile = store.get_profile(company_id)
+        if not profile:
+            raise HTTPException(status_code=404, detail="Company profile not found")
+        signal_text = " ".join(
+            str(signal.get("description") or "")
+            for signal in profile.get("signals") or []
+        )
+        seed_lead = {
+            "company": profile.get("name"),
+            "company_name": profile.get("name"),
+            "company_domain": profile.get("primary_domain"),
+            "industry": profile.get("industry"),
+            "company_description": profile.get("description"),
+            "company_size": profile.get("employee_count"),
+            "location": profile.get("location"),
+            "signal_type": "profile_refresh",
+            "signal_description": signal_text or profile.get("description") or "Refresh from existing company evidence",
+        }
+        enriched = enrich_results_with_company_intelligence(
+            {"pipeline": "company_refresh", "leads": [seed_lead]},
+            user_id=user["id"],
+        )
+        refreshed_id = ((enriched.get("leads") or [{}])[0].get("company_profile") or {}).get("id") or company_id
+        refreshed = store.get_profile(refreshed_id)
+        return {
+            "status": "success",
+            "refresh_mode": "stored_evidence",
+            "company": refreshed,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Refresh company profile error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/companies/{company_id}/signals")
+async def get_company_signals(
+    company_id: str,
+    user: Dict = Depends(get_current_user)
+):
+    """Return company-level intent and activity signals."""
+    profile = CompanyIntelligenceStore().get_profile(company_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Company profile not found")
+    return {
+        "status": "success",
+        "company_id": company_id,
+        "signals": profile.get("signals", []),
+    }
+
+
+@app.get("/api/companies/{company_id}/contacts")
+async def get_company_contacts(
+    company_id: str,
+    user: Dict = Depends(get_current_user)
+):
+    """Return contacts associated with a company profile."""
+    profile = CompanyIntelligenceStore().get_profile(company_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Company profile not found")
+    return {
+        "status": "success",
+        "company_id": company_id,
+        "contacts": profile.get("contacts", []),
+    }
 
 @app.get("/api/pipeline/results/{job_id}/download/csv")
 async def download_results_csv(
@@ -3014,7 +3360,7 @@ async def download_results_csv(
         if job['status'] != 'completed':
             raise HTTPException(status_code=400, detail="Job not completed yet")
         
-        results = _ensure_revenue_intelligence(_parse_job_results(job), _parse_job_config(job))
+        results = _ensure_revenue_intelligence(_parse_job_results(job), _parse_job_config(job), job_id=job["id"])
         leads = results.get('leads', [])
         
         if not leads:
@@ -3106,6 +3452,9 @@ def _workflow_leads_for_drafting(workflow: Dict) -> List[Dict]:
             "company": lead.get("company"),
             "email": lead.get("email"),
             "linkedin_url": lead.get("linkedin_url"),
+            "company_id": lead.get("company_id"),
+            "company_profile": lead.get("company_profile") or {},
+            "company_intelligence": lead.get("company_intelligence") or {},
             "score": lead.get("revenue_score"),
             "revenue_score": lead.get("revenue_score"),
             "revenue_tier": lead.get("revenue_tier"),
@@ -3140,7 +3489,7 @@ async def start_autonomous_workflow(
             raise HTTPException(status_code=400, detail=f"Job is not completed (status: {job['status']})")
 
         job_config = _parse_job_config(job)
-        results = _ensure_revenue_intelligence(_parse_job_results(job), job_config)
+        results = _ensure_revenue_intelligence(_parse_job_results(job), job_config, job_id=job["id"])
         public_base_url = _workflow_public_base(http_request, payload.public_base_url)
         workflow = autonomous_workflow.create_workflow_run(
             user_id=current_user['id'],

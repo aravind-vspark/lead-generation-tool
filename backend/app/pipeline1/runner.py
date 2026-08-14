@@ -606,7 +606,7 @@ def _build_serpapi_dorks(icp_config: Dict) -> List[str]:
 
 
 def _serpapi_harvest(icp_config: Dict, max_results: int) -> List[Dict]:
-    api_key = os.getenv("SERPAPI_API_KEY")
+    api_key = os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY")
     if not api_key:
         return []
 

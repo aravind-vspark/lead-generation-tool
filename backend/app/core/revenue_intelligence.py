@@ -158,15 +158,23 @@ def analyze_lead(
         "company_fit": _score_company_fit(features),
         "revenue_context": _score_revenue_context(features),
         "source_quality": _score_source_quality(features),
+        "company_quality": _score_company_quality(features),
+        "technology_fit": _score_technology_fit(features),
+        "growth_signal": _score_growth_signal(features),
+        "business_model_fit": _score_business_model_fit(features),
     }
 
     revenue_score = round(
-        score_parts["intent"] * 0.28
-        + score_parts["contact"] * 0.18
-        + score_parts["persona"] * 0.20
-        + score_parts["company_fit"] * 0.16
+        score_parts["intent"] * 0.22
+        + score_parts["contact"] * 0.15
+        + score_parts["persona"] * 0.17
+        + score_parts["company_fit"] * 0.14
         + score_parts["revenue_context"] * 0.10
-        + score_parts["source_quality"] * 0.08
+        + score_parts["source_quality"] * 0.06
+        + score_parts["company_quality"] * 0.07
+        + score_parts["technology_fit"] * 0.04
+        + score_parts["growth_signal"] * 0.03
+        + score_parts["business_model_fit"] * 0.02
     )
 
     tier = _tier_for_score(revenue_score)
@@ -229,6 +237,7 @@ def summarize_revenue_intelligence(leads: List[Dict[str, Any]]) -> Dict[str, Any
             }
             for lead in sorted(leads, key=lambda item: item.get("revenue_score", 0), reverse=True)[:5]
         ],
+        "company_profiles": sum(1 for lead in leads if lead.get("company_profile") or lead.get("company_intelligence")),
     }
 
 
@@ -236,6 +245,24 @@ def _extract_features(lead: Dict[str, Any], pipeline: str, icp_config: Dict[str,
     company_obj = lead.get("company") if isinstance(lead.get("company"), dict) else {}
     enrichment = lead.get("enrichment_data") if isinstance(lead.get("enrichment_data"), dict) else {}
     revenue_intelligence = lead.get("revenue_intelligence") if isinstance(lead.get("revenue_intelligence"), dict) else {}
+    company_profile = lead.get("company_profile") if isinstance(lead.get("company_profile"), dict) else {}
+    company_intelligence = lead.get("company_intelligence") if isinstance(lead.get("company_intelligence"), dict) else {}
+    classifications = (
+        company_intelligence.get("classifications")
+        or company_profile.get("classifications")
+        or []
+    )
+    company_signals = (
+        company_intelligence.get("signals")
+        or company_profile.get("signals")
+        or []
+    )
+    technologies = (
+        company_intelligence.get("technologies")
+        or company_profile.get("technologies")
+        or enrichment.get("tech_stack")
+        or []
+    )
 
     text_fragments = [
         lead.get("signals_found"),
@@ -246,6 +273,12 @@ def _extract_features(lead: Dict[str, Any], pipeline: str, icp_config: Dict[str,
         lead.get("engagement_type"),
         lead.get("industry"),
         company_obj.get("industry"),
+        company_profile.get("description"),
+        company_profile.get("business_model"),
+        company_profile.get("industry"),
+        technologies,
+        classifications,
+        company_signals,
         enrichment.get("funding"),
         enrichment.get("summary"),
         revenue_intelligence.get("notes"),
@@ -265,8 +298,14 @@ def _extract_features(lead: Dict[str, Any], pipeline: str, icp_config: Dict[str,
         "company": _clean_string(lead.get("company_name") or lead.get("company") or company_obj.get("name")),
         "email": _clean_string(lead.get("email")),
         "linkedin_url": _clean_string(lead.get("linkedin_url")),
-        "industry": _clean_string(lead.get("industry") or company_obj.get("industry")),
-        "company_size": lead.get("company_size") or company_obj.get("size") or company_obj.get("num_employees"),
+        "industry": _clean_string(lead.get("industry") or company_obj.get("industry") or company_profile.get("industry") or company_intelligence.get("industry")),
+        "company_size": lead.get("company_size") or company_obj.get("size") or company_obj.get("num_employees") or company_profile.get("employee_count"),
+        "company_profile_present": bool(company_profile or company_intelligence),
+        "company_confidence": company_intelligence.get("confidence") or company_profile.get("confidence") or 0,
+        "business_model": _clean_string(company_intelligence.get("business_model") or company_profile.get("business_model")),
+        "technologies": technologies if isinstance(technologies, list) else [],
+        "classifications": classifications if isinstance(classifications, list) else [],
+        "company_signals": company_signals if isinstance(company_signals, list) else [],
         "native_score": _normalize_score(raw_score),
         "tier": str(lead.get("tier") or lead.get("priority") or "").lower(),
         "engagement_type": str(lead.get("engagement_type") or "").lower(),
@@ -376,6 +415,73 @@ def _score_source_quality(features: Dict[str, Any]) -> int:
     return _clamp(score)
 
 
+def _score_company_quality(features: Dict[str, Any]) -> int:
+    score = 35
+    if features["company_profile_present"]:
+        score += 18
+    if features["company_confidence"]:
+        score += round(_normalize_score(features["company_confidence"]) * 0.22)
+    if features["industry"]:
+        score += 8
+    if features["company_size"]:
+        score += 6
+    if features["classifications"]:
+        score += min(len(features["classifications"]) * 4, 16)
+    if features["company_signals"]:
+        score += min(len(features["company_signals"]) * 5, 18)
+    return _clamp(score)
+
+
+def _score_technology_fit(features: Dict[str, Any]) -> int:
+    technologies = [str(item).lower() for item in features["technologies"]]
+    topic = features["icp_topic"].lower()
+    domains = " ".join(features["icp_domains"]).lower()
+    score = 42
+    if technologies:
+        score += 18
+    if any(term in topic or term in domains for term in ("ai", "automation", "software", "saas", "data", "cloud")):
+        score += 10
+    if any(tech in topic or tech in domains for tech in technologies):
+        score += 18
+    if any(tech in {"openai", "aws", "azure", "google cloud", "salesforce", "hubspot"} for tech in technologies):
+        score += 8
+    return _clamp(score)
+
+
+def _score_growth_signal(features: Dict[str, Any]) -> int:
+    text = features["signals_text"].lower()
+    score = 38
+    if any(term in text for term in ("funding", "raised", "series a", "series b", "investment")):
+        score += 26
+    if any(term in text for term in ("hiring", "open role", "careers", "headcount")):
+        score += 20
+    if any(term in text for term in ("expansion", "growth", "new market", "launch", "partnership")):
+        score += 18
+    if features["company_signals"]:
+        score += min(len(features["company_signals"]) * 4, 12)
+    return _clamp(score)
+
+
+def _score_business_model_fit(features: Dict[str, Any]) -> int:
+    model = features["business_model"].lower()
+    text = f"{features['signals_text']} {' '.join(features['icp_domains'])} {features['icp_topic']}".lower()
+    score = 42
+    if model:
+        score += 14
+    if "saas" in model and "saas" in text:
+        score += 24
+    if "b2b" in model and any(term in text for term in ("b2b", "business", "enterprise")):
+        score += 18
+    if "services" in model and any(term in text for term in ("service", "agency", "consulting")):
+        score += 12
+    for item in features["classifications"]:
+        label = str(item.get("label") or item.get("classification") or "").lower()
+        value = _normalize_score(item.get("score") or item.get("confidence") or 0)
+        if label and label in text:
+            score += min(round(value * 0.12), 12)
+    return _clamp(score)
+
+
 def _tier_for_score(score: int) -> str:
     if score >= 82:
         return "hot"
@@ -430,6 +536,14 @@ def _build_reasons(
         reasons.append("strong ICP or industry fit")
     if score_parts["revenue_context"] >= 70:
         reasons.append("revenue or change-event context detected")
+    if score_parts.get("company_quality", 0) >= 70:
+        reasons.append("rich company profile available")
+    if score_parts.get("technology_fit", 0) >= 70:
+        reasons.append("technology context aligns with ICP")
+    if score_parts.get("growth_signal", 0) >= 70:
+        reasons.append("growth, hiring, funding, launch, or partnership signal")
+    if score_parts.get("business_model_fit", 0) >= 70:
+        reasons.append("business model aligns with ICP")
     if "pipeline3" in features["pipeline"]:
         reasons.append("intent-led discovery source")
     elif "pipeline1" in features["pipeline"]:
@@ -445,6 +559,8 @@ def _missing_fields(features: Dict[str, Any]) -> List[str]:
     for key in ("email", "linkedin_url", "title", "company", "industry"):
         if not _present(features.get(key)):
             missing.append(key)
+    if not features.get("company_profile_present"):
+        missing.append("company_profile")
     return missing
 
 

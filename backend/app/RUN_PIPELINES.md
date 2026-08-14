@@ -16,9 +16,10 @@ python backend/app/pipeline1/runner.py
 ```
 
 **Required API Keys (.env):**
-- `PARALLEL_API_KEY` - Primary discovery
-- `SERPER_API_KEY` - Validation & fallback
-- `APOLLO_API_KEY` - Email enrichment
+- `APOLLO_API_KEY` - Contact search and email enrichment
+- `SERPER_API_KEY` - Intent/company validation and fallback discovery
+- `SERPAPI_API_KEY` or `SERPAPI_KEY` - Structured search fallback
+- `PARALLEL_API_KEY` - Optional primary company discovery
 
 **Output:** `pipeline1_verified_results.json`
 
@@ -31,14 +32,15 @@ python backend/app/pipeline1/runner.py
 ```powershell
 # Run from pipeline2 folder
 cd backend/app/pipeline2
-python pipeline_runner.py
+python pipeline2_runner.py
 
 # Or from project root
-python backend/app/pipeline2/pipeline_runner.py
+python backend/app/pipeline2/pipeline2_runner.py
 ```
 
 **Required API Keys (.env):**
-- `APOLLO_API_KEY` - ICP search & enrichment
+- `APOLLO_API_KEY` - ICP search and email enrichment
+- `SERPER_API_KEY` - Optional company intent verification when `verify_intent` is enabled
 
 **Output:** `pipeline2_results.json`
 
@@ -58,9 +60,10 @@ python backend/app/pipeline3/pipeline_runner.py
 ```
 
 **Required API Keys (.env):**
-- `PHANTOMBUSTER_API_KEY` - LinkedIn scraping
-- `APOLLO_API_KEY` - Email enrichment
-- `GROQ_API_KEY` - Agent query generation (optional)
+- `APIFY_API_TOKEN` or `APIFY_API_KEY` - LinkedIn post/comment collection
+- `SERPAPI_API_KEY` or `SERPAPI_KEY` - Public LinkedIn search fallback and company-domain resolution
+- `APOLLO_API_KEY` - Profile enrichment and alternate decision-maker search
+- `GROQ_API_KEY` - Optional social-intent analyst
 
 **Output:** `pipeline3_results.json`
 
@@ -99,7 +102,7 @@ icp_params = {
     "domains": "Healthcare, E-commerce",
     "titles": "CTO, VP Engineering, Head of Data",
     "locations": "United States",
-    "max_posts": 50
+    "num_leads": 10
 }
 ```
 

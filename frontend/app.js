@@ -1556,6 +1556,7 @@ async function loadPipelineResults(jobId) {
         document.getElementById('resultsAvgScore').textContent = avgScore;
         document.getElementById('resultsHotHigh').textContent = hotHighCount;
         renderRevenueIntelligencePanel(intelligence, leads, pipelineType);
+        renderCompanyIntelligencePanel(results.company_intelligence || {}, leads);
         
         // Populate table
         const tbody = document.getElementById('resultsTableBody');
@@ -1594,13 +1595,24 @@ async function loadPipelineResults(jobId) {
                         : leadStatus === 'ACCOUNT_INTENT_ALT_CONTACT'
                             ? '<span class="tier-mini tier-medium">Account intent</span>'
                             : 'N/A';
+                const profile = lead.company_profile || lead.company_intelligence || {};
+                const classifications = profile.classifications || [];
+                const topClassification = classifications[0]?.label || classifications[0]?.classification || '';
+                const companyMeta = [
+                    lead.company_domain || profile.primary_domain,
+                    profile.business_model,
+                    topClassification
+                ].filter(Boolean);
                 const signalNote = lead.intent_attribution === 'account_intent' && lead.original_signal_person
                     ? `Signal: ${lead.original_signal_person}`
                     : statusLabel;
                 row.innerHTML = `
                     <td>${escapeHtml(lead.name || 'N/A')}</td>
                     <td>${escapeHtml(lead.title || 'N/A')}</td>
-                    <td>${escapeHtml(lead.company || lead.company_name || 'N/A')}</td>
+                    <td>
+                        <strong>${escapeHtml(lead.company || lead.company_name || profile.name || 'N/A')}</strong>
+                        ${companyMeta.length ? `<div class="company-cell-detail">${companyMeta.map(item => `<span>${escapeHtml(String(item))}</span>`).join('')}</div>` : ''}
+                    </td>
                     <td>${emailHtml}</td>
                     <td>
                         ${lead.linkedin_url && lead.linkedin_url !== 'N/A' 
@@ -1678,6 +1690,69 @@ function renderRevenueIntelligencePanel(intelligence, leads, pipelineType) {
             </div>
         `).join('')
         : '';
+}
+
+function renderCompanyIntelligencePanel(companyIntelligence, leads) {
+    const panel = document.getElementById('companyIntelligencePanel');
+    const grid = document.getElementById('companyProfilesGrid');
+    const countBadge = document.getElementById('companyProfileCount');
+    if (!panel || !grid || !countBadge) return;
+
+    const profilesById = new Map();
+    (leads || []).forEach(lead => {
+        const profile = lead.company_profile || lead.company_intelligence;
+        if (!profile || !profile.id) return;
+        if (!profilesById.has(profile.id)) {
+            profilesById.set(profile.id, profile);
+        }
+    });
+
+    const profiles = Array.from(profilesById.values())
+        .sort((a, b) => (b.confidence || 0) - (a.confidence || 0))
+        .slice(0, 6);
+
+    if (!profiles.length) {
+        panel.style.display = 'none';
+        return;
+    }
+
+    panel.style.display = 'block';
+    const total = companyIntelligence.companies_profiled || profilesById.size;
+    countBadge.textContent = `${total} profile${total === 1 ? '' : 's'}`;
+    grid.innerHTML = profiles.map(profile => renderCompanyProfileCard(profile)).join('');
+}
+
+function renderCompanyProfileCard(profile) {
+    const classifications = (profile.classifications || []).slice(0, 4);
+    const signals = (profile.signals || []).slice(0, 2);
+    const technologies = (profile.technologies || []).slice(0, 4);
+    const domain = profile.primary_domain || '';
+    const confidence = profile.confidence ? `${Math.round(Number(profile.confidence) * 100)}%` : '';
+    const meta = [
+        profile.industry,
+        profile.business_model,
+        confidence ? `Confidence ${confidence}` : ''
+    ].filter(Boolean);
+
+    return `
+        <div class="company-profile-card">
+            <h4>${escapeHtml(profile.name || 'Unknown Company')}</h4>
+            <small>${domain ? escapeHtml(domain) : 'Domain pending'}</small>
+            ${meta.length ? `<div class="company-profile-meta">${meta.map(item => `<span class="company-chip">${escapeHtml(item)}</span>`).join('')}</div>` : ''}
+            ${classifications.length ? `<div class="company-profile-meta">${classifications.map(item => {
+                const label = item.label || item.classification || '';
+                const score = item.score != null ? ` ${Math.round(Number(item.score) * 100)}%` : '';
+                return `<span class="company-chip">${escapeHtml(label + score)}</span>`;
+            }).join('')}</div>` : ''}
+            ${technologies.length ? `<div class="company-profile-meta">${technologies.map(item => `<span class="company-chip">${escapeHtml(String(item))}</span>`).join('')}</div>` : ''}
+            ${signals.length ? signals.map(signal => `
+                <div class="company-profile-signal">
+                    <strong>${escapeHtml(formatActionLabel(signal.type || 'signal'))}:</strong>
+                    ${escapeHtml(signal.description || '')}
+                </div>
+            `).join('') : ''}
+        </div>
+    `;
 }
 
 function formatActionLabel(action) {

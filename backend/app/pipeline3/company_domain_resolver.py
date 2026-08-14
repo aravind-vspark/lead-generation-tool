@@ -125,7 +125,7 @@ def _save_cache(cache: Dict[str, Dict]) -> None:
 
 class CompanyDomainResolver:
     def __init__(self):
-        self.serpapi_key = os.getenv("SERPAPI_API_KEY")
+        self.serpapi_key = os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY")
 
     def enrich_lead_identity(self, lead: Dict[str, Any], icp_inputs: Dict[str, Any]) -> Dict[str, Any]:
         """Fill company/company_domain/company_linkedin_url when possible."""
@@ -217,4 +217,3 @@ class CompanyDomainResolver:
         if any(domain.endswith("." + blocked) for blocked in BLOCKED_DOMAINS):
             return False
         return True
-

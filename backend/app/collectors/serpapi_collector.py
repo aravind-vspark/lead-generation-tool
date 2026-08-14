@@ -24,7 +24,7 @@ class SerpApiLinkedInCollector(LinkedInCollector):
     provider_name = "serpapi"
 
     def __init__(self):
-        self.api_key = os.getenv("SERPAPI_API_KEY")
+        self.api_key = os.getenv("SERPAPI_API_KEY") or os.getenv("SERPAPI_KEY")
         self.max_results = int(os.getenv("SERPAPI_MAX_POSTS_PER_QUERY", "10"))
 
     def is_configured(self) -> bool:

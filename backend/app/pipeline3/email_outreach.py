@@ -128,6 +128,12 @@ class OutreachEmailGenerator:
         industry = lead.get("industry", "")
         signal_type = lead.get("signal_type", "")  # Pipeline 1 buying signal
         tier = lead.get("tier", "")                 # Pipeline 1 tier
+        company_context = lead.get("company_intelligence") or lead.get("company_profile") or {}
+        company_description = company_context.get("description", "")
+        business_model = company_context.get("business_model", "")
+        technologies = company_context.get("technologies") or []
+        classifications = company_context.get("classifications") or []
+        company_signals = company_context.get("signals") or []
 
         signal_summary = ""
         if comment:
@@ -143,10 +149,19 @@ class OutreachEmailGenerator:
         elif tier:
             signal_summary = f"Qualified as {tier} tier prospect"
 
+        company_summary = self._company_summary(
+            description=company_description,
+            business_model=business_model,
+            technologies=technologies,
+            classifications=classifications,
+            signals=company_signals,
+        )
+
         prompt = self._build_prompt(
             name=name, title=title, company=company,
             industry=industry, icp_topic=icp_topic,
             signal_summary=signal_summary,
+            company_summary=company_summary,
         )
 
         if not self.llm_available or self.llm is None:
@@ -188,8 +203,36 @@ class OutreachEmailGenerator:
 
     # ── internals ────────────────────────────────────────────────────────
 
+    def _company_summary(self, *, description, business_model, technologies, classifications, signals) -> str:
+        parts = []
+        if description:
+            parts.append(f"Company description: {str(description)[:240]}")
+        if business_model:
+            parts.append(f"Business model: {business_model}")
+        if technologies:
+            parts.append("Technologies: " + ", ".join(str(item) for item in technologies[:6]))
+        if classifications:
+            labels = []
+            for item in classifications[:5]:
+                if isinstance(item, dict):
+                    label = item.get("label") or item.get("classification")
+                    score = item.get("score")
+                    labels.append(f"{label} {score}" if score is not None else str(label))
+            if labels:
+                parts.append("Company classifications: " + ", ".join(labels))
+        if signals:
+            signal_text = []
+            for item in signals[:3]:
+                if isinstance(item, dict):
+                    signal_text.append(
+                        f"{item.get('type')}: {str(item.get('description') or '')[:160]}"
+                    )
+            if signal_text:
+                parts.append("Company signals: " + " | ".join(signal_text))
+        return "\n".join(part for part in parts if part)
+
     def _build_prompt(self, *, name, title, company, industry, icp_topic,
-                      signal_summary) -> str:
+                      signal_summary, company_summary="") -> str:
         title_line = f" ({title})" if title else ""
         company_line = f" at {company}" if company else ""
         industry_line = f" in the {industry} industry" if industry else ""
@@ -203,6 +246,7 @@ Write a SHORT, personalised cold-outreach email (max 120 words body) for:
 
 Recipient: {name}{title_line}{company_line}{industry_line}
 {signal_summary}
+{company_summary}
 
 Sender: {sender_label}
 Value proposition: {self.sender_value_prop}
@@ -210,7 +254,8 @@ Topic/solution: {icp_topic}
 
 RULES:
 - Subject line: max 8 words, curiosity-driven, NO spam words (free, guaranteed, act now).
-- Opening line must reference something SPECIFIC about the recipient (their role, company, or the signal above). Never start with "I hope this email finds you well".
+- Opening line must reference one source-backed detail from the recipient, company context, or signal above. Never start with "I hope this email finds you well".
+- Do not present inferred classifications as verified facts; phrase them naturally as context when useful.
 - Body: 2-3 short paragraphs. Conversational, not salesy. End with a soft CTA (e.g. "Would a quick 15-min call next week make sense?").
 - Do NOT include any placeholder brackets like [Your Name].
 - Include a greeting and sign off exactly as:
@@ -337,6 +382,8 @@ def normalize_lead(lead: Dict, pipeline_source: str = "") -> Dict:
             "signals": [],
             "comment_text": "",
             "intent_analysis": {},
+            "company_profile": lead.get("company_profile") or inner.get("company_profile") or {},
+            "company_intelligence": lead.get("company_intelligence") or inner.get("company_intelligence") or {},
         }
 
     # Pipeline 2 — flat dict, company might be dict or string
@@ -369,6 +416,8 @@ def normalize_lead(lead: Dict, pipeline_source: str = "") -> Dict:
         "signals": intent.get("signals", []) or lead.get("signals_found", []) or [],
         "comment_text": lead.get("comment_text", ""),
         "intent_analysis": intent,
+        "company_profile": lead.get("company_profile") or {},
+        "company_intelligence": lead.get("company_intelligence") or {},
     }
 
 
