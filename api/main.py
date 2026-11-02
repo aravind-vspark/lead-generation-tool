@@ -4125,23 +4125,13 @@ async def send_all_drafts_endpoint(
 # For separate deployment, comment out this entire section
 # Frontend should be deployed to Vercel/Netlify/etc.
 
-SERVE_FRONTEND_LOCALLY = os.getenv("SERVE_FRONTEND", "false").lower() == "true"
+SERVE_FRONTEND_LOCALLY = os.getenv("SERVE_FRONTEND", "true").lower() == "true"
 
 if SERVE_FRONTEND_LOCALLY:
-    # Only mount frontend if explicitly enabled via environment variable
     frontend_path = Path(__file__).parent.parent / "frontend"
     if frontend_path.exists():
-        app.mount("/static", StaticFiles(directory=str(frontend_path)), name="static")
-        
-        @app.get("/", include_in_schema=False)
-        async def serve_frontend():
-            """Serve the frontend index.html at root path"""
-            index_path = frontend_path / "index.html"
-            if index_path.exists():
-                return FileResponse(str(index_path))
-            return {"message": "Frontend not found"}
-        
-        logger.info("✅ Frontend static files mounted at /static (combined deployment mode)")
+        app.mount("/", StaticFiles(directory=str(frontend_path), html=True), name="frontend")
+        logger.info("✅ Unified Fullstack Mode: Frontend mounted at / (serving index.html, styles.css, app.js)")
     else:
         logger.warning("⚠️ SERVE_FRONTEND=true but frontend directory not found")
 else:
