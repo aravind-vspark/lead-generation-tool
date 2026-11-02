@@ -184,6 +184,20 @@ def normalize_discovery_topic(topic: str, domains: str = "") -> str:
     if not raw_topic:
         return raw_topic
 
+    # Common B2B typo auto-corrections for robust web discovery
+    typo_map = {
+        "maintainence": "maintenance",
+        "maintanence": "maintenance",
+        "intelegence": "intelligence",
+        "inteligence": "intelligence",
+        "prospectng": "prospecting",
+        "healtcare": "healthcare",
+        "manufacuring": "manufacturing",
+        "automaion": "automation",
+    }
+    for typo, correction in typo_map.items():
+        raw_topic = re.sub(rf"\b{typo}\b", correction, raw_topic, flags=re.IGNORECASE)
+
     protected_phrases = [
         "ai sdr",
         "sales prospecting",
@@ -350,6 +364,7 @@ def _location_aliases(location: str) -> List[str]:
         "united states": ["us", "usa", "united states", "america"],
         "canada": ["canada", "ca"],
         "india": ["india", "indian"],
+        "inida": ["india", "indian"],
         "south africa": ["south africa", "za"],
     }
     return aliases.get(location, [location])
