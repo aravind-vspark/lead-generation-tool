@@ -594,13 +594,17 @@ def _build_serpapi_dorks(icp_config: Dict) -> List[str]:
         f"({domain_query})" if domain_query else "",
         f"({location_query})" if location_query else "",
     ] if part)
-    signal_terms = '("looking for" OR "evaluating" OR "vendor selection" OR "RFP" OR "pilot" OR "implementing" OR "deploying" OR "manual" OR "struggling")'
-
     queries = [
-        f'{topic_query} {context} {signal_terms} -template -pricing -directory -software',
-        f'{topic_query} {context} ("hiring" OR "open role" OR "implementation" OR "transformation") -jobboard -indeed -ziprecruiter',
-        f'site:linkedin.com/posts {topic_query} {context} ("looking for" OR "recommend" OR "manual" OR "struggling")',
-        f'site:businesswire.com {topic_query} {context} ("selects" OR "deploys" OR "implements" OR "partners with")',
+        # 1. Implementation & Deployment Triggers (High Priority)
+        f'{topic_query} {context} ("deploys" OR "implements" OR "rollout" OR "integrating" OR "integrates" OR "adopts") -template -softwareadvice -pricing',
+        # 2. Digital Transformation & Vendor Evaluation / RFP Triggers
+        f'{topic_query} {context} ("digital transformation" OR "modernizing" OR "evaluating" OR "RFP" OR "vendor selection") -pricing',
+        # 3. Strategic Partnerships & Deployments in Target Sector
+        f'{topic_query} {context} ("partners with" OR "selects" OR "teams up with" OR "pilot program") ("hospital" OR "health system" OR "clinic" OR "enterprise")',
+        # 4. Job & Headcount Demand
+        f'{topic_query} {context} ("hiring" OR "open role" OR "seeking" OR "looking for") ("lead" OR "director" OR "specialist" OR "engineer") -jobboard -indeed -ziprecruiter',
+        # 5. Wire Press Releases (Implementation News)
+        f'site:businesswire.com OR site:prnewswire.com {topic_query} {context} ("selects" OR "deploys" OR "implements" OR "partners with")',
     ]
     return [re.sub(r"\s+", " ", query).strip() for query in queries if query.strip()]
 
@@ -617,7 +621,13 @@ def _serpapi_harvest(icp_config: Dict, max_results: int) -> List[Dict]:
         try:
             response = requests.get(
                 SERPAPI_ENDPOINT,
-                params={"engine": "google", "q": query, "api_key": api_key, "num": per_query},
+                params={
+                    "engine": "google",
+                    "q": query,
+                    "api_key": api_key,
+                    "num": per_query,
+                    "tbs": "qdr:q",  # Enforce past quarter freshness (90 days)
+                },
                 timeout=30,
             )
         except Exception as exc:
@@ -637,6 +647,7 @@ def _serpapi_harvest(icp_config: Dict, max_results: int) -> List[Dict]:
                 "snippet": result.get("snippet") or "",
                 "query": query,
                 "source": "serpapi_dork",
+                "raw_date": result.get("date") or "",
             })
             if len(harvested) >= max_results:
                 return harvested
@@ -743,12 +754,10 @@ def _dedupe_signal_accounts(companies: List[Dict], icp_config: Dict, max_account
 
 def harvest_serpapi_signal_accounts(icp_config: Dict, max_accounts: int) -> List[Dict]:
     raw_results = _serpapi_harvest(icp_config, max_results=max(max_accounts * 8, 20))
-    accounts = []
-    for result in raw_results:
-        account = _gatekeep_web_signal(result, icp_config)
-        if account:
-            accounts.append(account)
-    return _dedupe_signal_accounts(accounts, icp_config, max_accounts)
+    from validation.signal_verifier import SignalVerificationAgent
+    verifier = SignalVerificationAgent(max_freshness_days=int(os.getenv("P1_MAX_FRESHNESS_DAYS", "90")))
+    verified_accounts = verifier.verify_and_filter_accounts(raw_results, icp_config, max_accounts=max_accounts)
+    return _dedupe_signal_accounts(verified_accounts, icp_config, max_accounts)
 
 
 def discover_signal_accounts(icp_config: Dict, max_accounts: int) -> Tuple[List[Dict], List[str]]:
@@ -804,7 +813,10 @@ def discover_signal_accounts(icp_config: Dict, max_accounts: int) -> Tuple[List[
     except Exception as exc:
         logger.warning(f"SerpAPI account discovery skipped/failed: {exc}")
 
-    return accounts, methods
+    from validation.signal_verifier import SignalVerificationAgent
+    verifier = SignalVerificationAgent(max_freshness_days=int(os.getenv("P1_MAX_FRESHNESS_DAYS", "90")))
+    final_accounts = verifier.verify_and_filter_accounts(accounts, icp_config, max_accounts=max_accounts)
+    return final_accounts, methods
 
 
 def _load_domain_cache() -> Dict:
@@ -1195,6 +1207,10 @@ def _lead_from_apollo(person: Dict, enriched: Dict, icp_config: Dict) -> Dict:
         "evidence_url": signal_url,
         "intent_verified": intent_verified,
         "lead_status": "verified_signal" if intent_verified else "verified_contact_review",
+        "published_at": signal_account.get("published_at"),
+        "freshness_days": signal_account.get("freshness_days"),
+        "verification_status": signal_account.get("verification_status", "SUPPORTED" if intent_verified else "UNVERIFIED"),
+        "buyer_vs_vendor": signal_account.get("buyer_vs_vendor", "BUYER_IMPLEMENTER"),
         "validation_status": "SIGNAL_ACCOUNT_APOLLO_VERIFIED" if signal_account else "APOLLO_ICP_VERIFIED_CONTACT",
         "validation_note": (
             "External account signal found by Serper/SerpAPI; contact verified by Apollo."

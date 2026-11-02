@@ -778,7 +778,11 @@ def extract_contact(lead: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def collect_evidence_text(lead: Dict[str, Any], company_obj: Dict[str, Any], icp_config: Dict[str, Any]) -> str:
+def collect_evidence_text(lead: Dict[str, Any], company_obj: Dict[str, Any], icp_config: Dict[str, Any] = None) -> str:
+    """
+    Collects strictly OBSERVED company facts and third-party evidence.
+    CRITICAL: Does NOT include user ICP strings to prevent confirmation bias / self-fulfilling hallucination.
+    """
     chunks = [
         lead.get("company"),
         lead.get("company_name"),
@@ -797,8 +801,6 @@ def collect_evidence_text(lead: Dict[str, Any], company_obj: Dict[str, Any], icp
         lead.get("comment_text"),
         lead.get("evidence_url"),
         company_obj,
-        icp_config.get("topic"),
-        icp_config.get("domains") or icp_config.get("industries"),
     ]
     return " ".join(_flatten(chunks)).lower()
 
@@ -815,21 +817,21 @@ def classify_company(
     classifications = []
     for label, terms in CLASSIFICATION_TERMS.items():
         hits = [term for term in terms if term in text]
-        base = 0.2 + min(len(hits) * 0.18, 0.65)
-        if label.lower() in str(icp_config.get("topic", "")).lower():
-            base += 0.12
-        if label.lower() in str(icp_config.get("domains", "") or icp_config.get("industries", "")).lower():
-            base += 0.12
-        if hits or base >= 0.44:
-            score = round(min(base, 0.98), 2)
-            classifications.append({
-                "label": label,
-                "score": score,
-                "confidence": score,
-                "reasoning": f"Detected from evidence terms: {', '.join(hits[:4])}" if hits else "Inferred from ICP/company context.",
-                "evidence": ", ".join(hits[:6]),
-                "observed_at": observed_at,
-            })
+        # Require actual observed keyword evidence - never classify on user desire alone
+        if not hits:
+            continue
+        base = 0.35 + min(len(hits) * 0.15, 0.55)
+        if label.lower() in str((icp_config or {}).get("topic", "")).lower():
+            base += 0.08
+        score = round(min(base, 0.98), 2)
+        classifications.append({
+            "label": label,
+            "score": score,
+            "confidence": score,
+            "reasoning": f"Detected from verified evidence: {', '.join(hits[:4])}",
+            "evidence": ", ".join(hits[:6]),
+            "observed_at": observed_at,
+        })
     return sorted(classifications, key=lambda item: item["score"], reverse=True)
 
 
