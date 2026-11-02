@@ -845,7 +845,7 @@ def search_apollo_icp(
     # ------------------------------------------------------------------------
     if len(raw_people) < target_count:
         logger.info(f"[SEARCH] Cascade Phase 2: Expanding with industry tags {all_industries or 'broad'}")
-        pages_needed = 2 if per_page > 100 else 1
+        pages_needed = max(1, min(10, (target_count + 99) // 100))
         for page_num in range(1, pages_needed + 1):
             payload_phase2 = {
                 "person_titles": titles_list,
@@ -944,27 +944,36 @@ def search_apollo_icp(
             continue
         companies_map.setdefault(org_name, []).append(person)
 
-    # Select candidates strategically across accounts (max 2-3 per company)
+    # Select candidates strategically across accounts to fulfill requested lead volume
     selected_for_enrichment = []
+    
+    # Pass 1: Select up to 2 candidates with verified email availability per company (ABM Committee)
     for comp_name, comp_people in companies_map.items():
-        # Sort candidates: keyword-matched first, then has_email, then seniority
-        def _candidate_rank(p: Dict) -> tuple:
-            role = classify_buying_committee_role(p.get("title", ""))
-            role_rank = 0 if role == "economic_buyer" else (1 if role == "operational_evaluator" else 2)
-            keyword_bonus = 0 if p.get("_matched_intent_keyword") else 1
-            has_email_bonus = 0 if p.get("has_email") else 1
-            return (keyword_bonus, has_email_bonus, role_rank)
-
-        comp_people.sort(key=_candidate_rank)
-        # Take up to 2 candidates per company to build buying committee
-        for p in comp_people[:2]:
+        comp_with_email = [p for p in comp_people if p.get("has_email")]
+        comp_with_email.sort(key=lambda p: (
+            0 if p.get("_matched_intent_keyword") else 1,
+            0 if classify_buying_committee_role(p.get("title", "")) == "economic_buyer" else (
+                1 if classify_buying_committee_role(p.get("title", "")) == "operational_evaluator" else 2
+            )
+        ))
+        for p in comp_with_email[:2]:
             selected_for_enrichment.append(p)
             if len(selected_for_enrichment) >= per_page:
                 break
         if len(selected_for_enrichment) >= per_page:
             break
 
-    # If we still have slots, backfill with remaining candidates
+    # Pass 2: If we need more leads with emails to hit volume target, draw additional email holders across companies
+    if len(selected_for_enrichment) < per_page:
+        already_selected_ids = {p.get("id") for p in selected_for_enrichment}
+        for p in raw_people:
+            if p.get("has_email") and p.get("id") not in already_selected_ids:
+                selected_for_enrichment.append(p)
+                already_selected_ids.add(p.get("id"))
+                if len(selected_for_enrichment) >= per_page:
+                    break
+
+    # Pass 3: If total email-ready people in pool is less than per_page, backfill with phantom LinkedIn candidates
     if len(selected_for_enrichment) < per_page:
         already_selected_ids = {p.get("id") for p in selected_for_enrichment}
         for p in raw_people:
