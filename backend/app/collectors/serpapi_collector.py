@@ -14,6 +14,8 @@ from urllib.parse import urlparse
 import requests
 
 from .linkedin_collector import LinkedInCollector
+from dotenv import load_dotenv
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +122,7 @@ class SerpApiLinkedInCollector(LinkedInCollector):
                 "engine": "google",
                 "q": query,
                 "num": self.max_results,
+                "tbs": "qdr:m3",
                 "api_key": self.api_key,
             },
             timeout=20,

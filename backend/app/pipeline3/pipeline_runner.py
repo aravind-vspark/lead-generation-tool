@@ -366,8 +366,21 @@ def _is_vendor_or_promo_signal(lead: Dict) -> bool:
     social = lead.get("social_intent_analysis") or {}
     if social.get("is_vendor_spam") and not social.get("true_buyer_intent"):
         return True
+    title = str(lead.get("title") or "").lower()
+    agency_title_patterns = [
+        "consultant", "founder @ agency", "marketing agency", "software house",
+        "it services", "it consulting", "digital agency", "dev shop", "solutions architect @ agency"
+    ]
+    if any(p in title for p in agency_title_patterns) and not social.get("true_buyer_intent"):
+        return True
+
     text = _signal_text(lead, include_identity=True)
     vendor_patterns = [
+        r"\bwe build\b",
+        r"\bwe design\b",
+        r"\bhire our\b",
+        r"\bour clients\b",
+        r"\bcase study\b",
         r"\bwe help\b",
         r"\bour (?:product|solution|platform|tool|service|agency)\b",
         r"\bbook a demo\b",
@@ -777,6 +790,8 @@ def _fallback_chain(fallback_provider: str, active_provider: str) -> List[str]:
             logger.warning("Ignoring disabled LinkedIn fallback provider: %s", fallback)
             continue
         chain.append(fallback)
+    if active_provider != "serper" and "serper" not in chain:
+        chain.append("serper")
     if active_provider != "serpapi" and "serpapi" not in chain:
         chain.append("serpapi")
     return chain

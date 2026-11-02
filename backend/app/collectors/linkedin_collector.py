@@ -116,6 +116,12 @@ def _build_collector(provider: str) -> Optional[LinkedInCollector]:
         collector = ApifyLinkedInCollector()
         return collector if collector.is_configured() else None
 
+    if provider in {"serper", "google_serper"}:
+        from .serper_collector import SerperLinkedInCollector
+
+        collector = SerperLinkedInCollector()
+        return collector if collector.is_configured() else None
+
     if provider in {"serpapi", "google", "google_serp"}:
         from .serpapi_collector import SerpApiLinkedInCollector
 
@@ -143,6 +149,8 @@ def _fallback_chain(fallback_provider: str, provider: str) -> List[str]:
             continue
         chain.append(fallback)
 
+    if provider != "serper" and "serper" not in chain:
+        chain.append("serper")
     if provider != "serpapi" and "serpapi" not in chain:
         chain.append("serpapi")
 
