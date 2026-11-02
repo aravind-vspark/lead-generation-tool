@@ -498,12 +498,13 @@
             <!-- Pipeline 2: Volume Leads -->
             <div id="pipeline2Content" class="pipeline-content">
                 <div class="pipeline-description">
-                    <h3>📊 Pipeline 2: Volume Leads (Apollo Direct)</h3>
-                    <p>High-volume lead generation using Apollo API. Ideal for batch email campaigns.</p>
+                    <h3>📊 Pipeline 2: Volume Leads (Autonomous ABM Engine)</h3>
+                    <p>High-volume multi-threaded lead generation with adversarial DNS MX deliverability shielding and buying committee classification.</p>
                     <div class="pipeline-features">
                         <span class="feature-badge">✓ 50-500 Leads</span>
-                        <span class="feature-badge">✓ Batch Queue</span>
-                        <span class="feature-badge">✓ Daily Sending</span>
+                        <span class="feature-badge">✓ ABM Committee (Economic / Operational / Technical)</span>
+                        <span class="feature-badge">✓ MX Deliverability Shield</span>
+                        <span class="feature-badge">✓ Multi-Threaded Account Penetration</span>
                     </div>
                 </div>
 
@@ -557,15 +558,16 @@
             <!-- Pipeline 3: Intent Leads -->
             <div id="pipeline3Content" class="pipeline-content">
                 <div class="pipeline-description">
-                    <h3>💡 Pipeline 3: Intent Discovery (Apify + SerpAPI)</h3>
-                    <p>Find leads actively engaging with your topic on LinkedIn. High buying intent.</p>
+                    <h3>💡 Pipeline 3: Intent Discovery (LinkedIn Multi-Provider Engine)</h3>
+                    <p>Find leads actively discussing pain points on LinkedIn. Features dynamic ICP context awareness and multi-threaded buyer routing.</p>
                     <div class="pipeline-features">
-                        <span class="feature-badge">✓ LinkedIn Posts</span>
-                        <span class="feature-badge">✓ Engagement Tracking</span>
-                        <span class="feature-badge">✓ Intent Scoring</span>
+                        <span class="feature-badge">✓ Real-Time LinkedIn Intent</span>
+                        <span class="feature-badge">✓ Ultra-Fast Fallback (Apify + Serper ~200ms)</span>
+                        <span class="feature-badge">✓ 90-Day Freshness Filter</span>
+                        <span class="feature-badge">✓ Multi-Threaded ABM Discovery</span>
                     </div>
                     <div class="cost-warning">
-                        <i class="fas fa-info-circle"></i> <strong>Note:</strong> Requires BETA tier subscription. Uses Apify credits first, then SerpAPI fallback when Apify is unavailable or returns no usable leads.
+                        <i class="fas fa-bolt"></i> <strong>High-Performance Pipeline:</strong> Dynamic ICP qualification filters job requisitions and passive comments, evaluating true buyer intent before Apollo enrichment.
                     </div>
                 </div>
 
@@ -662,6 +664,10 @@
                         <span class="stat-value" id="resultsHotHigh">0</span>
                         <span class="stat-label">Hot / High</span>
                     </div>
+                    <div class="summary-stat" id="resultsDeliverabilityStat">
+                        <span class="stat-value" id="resultsDeliverableCount">0</span>
+                        <span class="stat-label">Deliverable (MX)</span>
+                    </div>
                 </div>
 
                 <div id="revenueIntelligencePanel" class="revenue-intelligence-panel" style="display: none;">
@@ -699,6 +705,27 @@
                     <div id="autopilotLaunchSummary" class="autonomous-launch-summary">
                         Drafts will be generated, held for review, then tracked through replies, voice eligibility, meetings, CRM, and learning.
                     </div>
+                </div>
+
+                <div class="results-table-filter-bar">
+                    <div class="search-wrapper">
+                        <i class="fas fa-search"></i>
+                        <input type="text" id="leadTableSearch" placeholder="Search leads by name, title, company, or email..." oninput="filterLeadResultsTable()">
+                    </div>
+                    <select id="leadTableRoleFilter" onchange="filterLeadResultsTable()">
+                        <option value="all">All Committee Roles</option>
+                        <option value="economic_buyer">👑 Economic Buyer</option>
+                        <option value="operational_evaluator">⚙️ Operational Lead</option>
+                        <option value="technical_evaluator">💻 Technical Evaluator</option>
+                    </select>
+                    <select id="leadTableDeliverabilityFilter" onchange="filterLeadResultsTable()">
+                        <option value="all">All Deliverability</option>
+                        <option value="platinum">🛡️ Platinum (MX Verified)</option>
+                        <option value="gold">🔹 Gold (Inferred)</option>
+                    </select>
+                    <button class="btn btn-secondary btn-sm" onclick="resetLeadTableFilters()" title="Reset Filters" style="padding: 7px 12px; font-size: 12px;">
+                        <i class="fas fa-undo"></i> Reset
+                    </button>
                 </div>
 
                 <div class="table-container">

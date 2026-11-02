@@ -1631,99 +1631,23 @@ async function loadPipelineResults(jobId) {
         document.getElementById('resultsWithEmail').textContent = withEmail;
         document.getElementById('resultsAvgScore').textContent = avgScore;
         document.getElementById('resultsHotHigh').textContent = hotHighCount;
+        
+        // Calculate MX Deliverable leads
+        const deliverableCount = leads.filter(l => {
+            const dt = String(l.deliverability_tier || '').toLowerCase();
+            return dt.includes('platinum') || dt.includes('gold') || (l.email && l.email !== 'N/A');
+        }).length;
+        const delivCountEl = document.getElementById('resultsDeliverableCount');
+        if (delivCountEl) delivCountEl.textContent = deliverableCount;
+
         renderRevenueIntelligencePanel(intelligence, leads, pipelineType);
         renderCompanyIntelligencePanel(results.company_intelligence || {}, leads);
         
-        // Populate table
-        const tbody = document.getElementById('resultsTableBody');
-        tbody.innerHTML = '';
+        // Save to window for real-time instant search & role filtering
+        window.currentPipelineLeads = leads;
+        window.currentReviewSignalsCount = results.review_signals_count || (results.review_signals || []).length || 0;
         
-        if (leads.length === 0) {
-            const reviewSignals = results.review_signals_count || (results.review_signals || []).length || 0;
-            const emptyMessage = reviewSignals > 0
-                ? `${reviewSignals} LinkedIn signal${reviewSignals === 1 ? '' : 's'} found, but none had enough contact data to show as leads yet.`
-                : 'No leads found';
-            const emptyDetail = reviewSignals > 0
-                ? 'Pipeline 3 now enriches strong authors directly and routes low-level commenters to Apollo account-level buyer search before adding a lead row.'
-                : '';
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="7" style="text-align: center; padding: 20px;">
-                        <strong>${escapeHtml(emptyMessage)}</strong>
-                        ${emptyDetail ? `<div style="margin-top: 6px; color: var(--text-muted); font-size: 13px;">${escapeHtml(emptyDetail)}</div>` : ''}
-                    </td>
-                </tr>
-            `;
-        } else {
-            leads.forEach((lead, index) => {
-                const row = document.createElement('tr');
-                const rawScore = lead.revenue_score || lead.confidence_score || lead.intent_score || 0;
-                // Display: show as percentage if 0-1 scale
-                const displayScore = rawScore > 0 && rawScore <= 1 ? (rawScore * 100).toFixed(0) : rawScore.toFixed(1);
-                const tier = lead.revenue_tier || 'low';
-                const leadStatus = lead.lead_status || lead.status || lead.lead_quality || '';
-                const statusLabel = leadStatus ? formatActionLabel(leadStatus) : '';
-                const action = lead.recommended_action || lead.next_best_action || leadStatus || 'review_lead';
-                const emailHtml = lead.email && lead.email !== 'N/A'
-                    ? escapeHtml(lead.email)
-                    : leadStatus === 'INTENT_LINKEDIN_READY'
-                        ? '<span class="tier-mini tier-medium">LinkedIn only</span>'
-                        : leadStatus === 'ACCOUNT_INTENT_ALT_CONTACT'
-                            ? '<span class="tier-mini tier-medium">Account intent</span>'
-                            : 'N/A';
-                const profile = lead.company_profile || lead.company_intelligence || {};
-                const classifications = profile.classifications || [];
-                const topClassification = classifications[0]?.label || classifications[0]?.classification || '';
-                const companyMeta = [
-                    lead.company_domain || profile.primary_domain,
-                    profile.business_model,
-                    topClassification
-                ].filter(Boolean);
-                const signalNote = lead.intent_attribution === 'account_intent' && lead.original_signal_person
-                    ? `Signal: ${lead.original_signal_person}`
-                    : statusLabel;
-                const committeeRole = lead.buying_committee_role || '';
-                let committeeBadge = '';
-                if (committeeRole === 'economic_buyer') {
-                    committeeBadge = '<span class="tier-mini" style="background:#fee2e2;color:#991b1b;border:1px solid #f87171;font-weight:600;margin-top:4px;display:inline-block;"><i class="fas fa-crown"></i> Economic Buyer</span>';
-                } else if (committeeRole === 'operational_evaluator') {
-                    committeeBadge = '<span class="tier-mini" style="background:#e0e7ff;color:#3730a3;border:1px solid #818cf8;font-weight:600;margin-top:4px;display:inline-block;"><i class="fas fa-cogs"></i> Operational Lead</span>';
-                } else if (committeeRole === 'initiator') {
-                    committeeBadge = '<span class="tier-mini" style="background:#f3f4f6;color:#374151;border:1px solid #d1d5db;margin-top:4px;display:inline-block;"><i class="fas fa-user-tag"></i> Initiator</span>';
-                }
-                const committeeContextHtml = lead.committee_context
-                    ? `<div style="margin-top:4px;color:#818cf8;font-size:11px;" title="${escapeAttr(lead.committee_context)}"><i class="fas fa-users"></i> ${escapeHtml(lead.committee_context.length > 70 ? lead.committee_context.substring(0, 70) + '...' : lead.committee_context)}</div>`
-                    : '';
-
-                row.innerHTML = `
-                    <td>${escapeHtml(lead.name || 'N/A')}</td>
-                    <td>
-                        <div>${escapeHtml(lead.title || 'N/A')}</div>
-                        ${committeeBadge}
-                    </td>
-                    <td>
-                        <strong>${escapeHtml(lead.company || lead.company_name || profile.name || 'N/A')}</strong>
-                        ${companyMeta.length ? `<div class="company-cell-detail">${companyMeta.map(item => `<span>${escapeHtml(String(item))}</span>`).join('')}</div>` : ''}
-                    </td>
-                    <td>${emailHtml}</td>
-                    <td>
-                        ${lead.linkedin_url && lead.linkedin_url !== 'N/A' 
-                            ? `<a href="${escapeAttr(lead.linkedin_url)}" target="_blank"><i class="fas fa-linkedin"></i></a>` 
-                            : 'N/A'}
-                    </td>
-                    <td class="score-column">
-                        <span class="score-badge ${getScoreClass(rawScore)}">${displayScore}</span>
-                        <span class="tier-mini tier-${tier}">${escapeHtml(tier)}</span>
-                    </td>
-                    <td>
-                        ${escapeHtml(action)}
-                        ${signalNote ? `<div style="margin-top:4px;color:var(--text-muted);font-size:12px;">${escapeHtml(signalNote)}</div>` : ''}
-                        ${committeeContextHtml}
-                    </td>
-                `;
-                tbody.appendChild(row);
-            });
-        }
+        renderLeadsRows(leads);
         
         // Scroll to results
         document.getElementById('pipelineResultsSection').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -1744,6 +1668,171 @@ async function loadPipelineResults(jobId) {
         hideLoading();
     }
 }
+
+
+// Render Lead Rows with Enterprise Deliverability Shield, Committee Badges, and Pitch Angles
+function renderLeadsRows(leadsToRender) {
+    const tbody = document.getElementById('resultsTableBody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    
+    if (!leadsToRender || leadsToRender.length === 0) {
+        const reviewSignals = window.currentReviewSignalsCount || 0;
+        const emptyMessage = reviewSignals > 0
+            ? `${reviewSignals} LinkedIn signal${reviewSignals === 1 ? '' : 's'} found, but none matched filter criteria.`
+            : 'No matching leads found.';
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="7" style="text-align: center; padding: 24px; color: var(--text-muted);">
+                    <strong><i class="fas fa-search"></i> ${escapeHtml(emptyMessage)}</strong>
+                </td>
+            </tr>
+        `;
+        return;
+    }
+    
+    leadsToRender.forEach((lead, index) => {
+        const row = document.createElement('tr');
+        const rawScore = lead.revenue_score || lead.confidence_score || lead.intent_score || 0;
+        const displayScore = rawScore > 0 && rawScore <= 1 ? (rawScore * 100).toFixed(0) : rawScore.toFixed(1);
+        const tier = lead.revenue_tier || 'low';
+        const leadStatus = lead.lead_status || lead.status || lead.lead_quality || '';
+        const statusLabel = leadStatus ? formatActionLabel(leadStatus) : '';
+        const action = lead.recommended_action || lead.next_best_action || leadStatus || 'review_lead';
+        
+        // Deliverability Shield Badge
+        const delivTier = String(lead.deliverability_tier || '').toLowerCase();
+        let delivBadge = '';
+        if (delivTier.includes('platinum')) {
+            delivBadge = '<div class="deliverability-badge deliverability-platinum" title="Verified Corporate MX Domain"><i class="fas fa-shield-alt"></i> Platinum MX</div>';
+        } else if (delivTier.includes('gold')) {
+            delivBadge = '<div class="deliverability-badge deliverability-gold" title="Corporate Domain Inferred"><i class="fas fa-shield-alt"></i> Gold</div>';
+        } else if (delivTier.includes('silver')) {
+            delivBadge = '<div class="deliverability-badge deliverability-silver" title="Public Inbox Provider"><i class="fas fa-inbox"></i> Public Inbox</div>';
+        } else if (delivTier.includes('risk')) {
+            delivBadge = '<div class="deliverability-badge deliverability-risk" title="Deliverability Risk"><i class="fas fa-exclamation-triangle"></i> Risk</div>';
+        }
+
+        const emailHtml = lead.email && lead.email !== 'N/A'
+            ? `<div style="font-weight:600;">${escapeHtml(lead.email)}</div>${delivBadge}`
+            : leadStatus === 'INTENT_LINKEDIN_READY'
+                ? '<span class="tier-mini tier-medium">LinkedIn only</span>'
+                : leadStatus === 'ACCOUNT_INTENT_ALT_CONTACT'
+                    ? '<span class="tier-mini tier-medium">Account intent</span>'
+                    : '<span style="color:var(--text-muted);">N/A</span>';
+                    
+        const profile = lead.company_profile || lead.company_intelligence || {};
+        const classifications = profile.classifications || [];
+        const topClassification = classifications[0]?.label || classifications[0]?.classification || '';
+        const companyMeta = [
+            lead.company_domain || profile.primary_domain,
+            profile.business_model,
+            topClassification
+        ].filter(Boolean);
+        
+        // ABM Penetration Multi-Threading Badge
+        const penetration = String(lead.account_penetration_status || '').toLowerCase();
+        const penetrationHtml = penetration.includes('multithreaded')
+            ? '<div class="account-penetration-badge" title="Multi-threaded ABM Account"><i class="fas fa-sitemap"></i> ABM Multi-Threaded</div>'
+            : '';
+
+        const signalNote = lead.intent_attribution === 'account_intent' && lead.original_signal_person
+            ? `Signal: ${lead.original_signal_person}`
+            : statusLabel;
+            
+        // Buying Committee Roles (Economic, Operational, Technical, Initiator)
+        const committeeRole = lead.buying_committee_role || '';
+        let committeeBadge = '';
+        if (committeeRole === 'economic_buyer') {
+            committeeBadge = '<span class="committee-badge committee-economic"><i class="fas fa-crown"></i> Economic Buyer</span>';
+        } else if (committeeRole === 'operational_evaluator') {
+            committeeBadge = '<span class="committee-badge committee-operational"><i class="fas fa-cogs"></i> Operational Lead</span>';
+        } else if (committeeRole === 'technical_evaluator') {
+            committeeBadge = '<span class="committee-badge committee-technical"><i class="fas fa-code"></i> Technical Evaluator</span>';
+        } else if (committeeRole === 'initiator') {
+            committeeBadge = '<span class="committee-badge committee-initiator"><i class="fas fa-user-tag"></i> Initiator</span>';
+        }
+        
+        // Persona Pitch Angle Chip
+        const pitchAngle = lead.persona_pitch_angle || lead.committee_pitch_angle || '';
+        const pitchAngleHtml = pitchAngle
+            ? `<div class="pitch-angle-chip" title="AI Pitch Angle: ${escapeAttr(pitchAngle)}"><i class="fas fa-bullseye"></i> ${escapeHtml(pitchAngle.length > 55 ? pitchAngle.substring(0, 55) + '...' : pitchAngle)}</div>`
+            : '';
+
+        const committeeContextHtml = lead.committee_context
+            ? `<div style="margin-top:4px;color:#818cf8;font-size:11px;" title="${escapeAttr(lead.committee_context)}"><i class="fas fa-users"></i> ${escapeHtml(lead.committee_context.length > 70 ? lead.committee_context.substring(0, 70) + '...' : lead.committee_context)}</div>`
+            : '';
+
+        row.innerHTML = `
+            <td>${escapeHtml(lead.name || 'N/A')}</td>
+            <td>
+                <div style="font-weight:600;">${escapeHtml(lead.title || 'N/A')}</div>
+                ${committeeBadge}
+                ${pitchAngleHtml}
+            </td>
+            <td>
+                <strong>${escapeHtml(lead.company || lead.company_name || profile.name || 'N/A')}</strong>
+                ${companyMeta.length ? `<div class="company-cell-detail">${companyMeta.map(item => `<span>${escapeHtml(String(item))}</span>`).join('')}</div>` : ''}
+                ${penetrationHtml}
+            </td>
+            <td>${emailHtml}</td>
+            <td>
+                ${lead.linkedin_url && lead.linkedin_url !== 'N/A' 
+                    ? `<a href="${escapeAttr(lead.linkedin_url)}" target="_blank" class="btn btn-secondary btn-sm" style="padding:4px 8px;"><i class="fab fa-linkedin"></i> View</a>` 
+                    : '<span style="color:var(--text-muted);">N/A</span>'}
+            </td>
+            <td class="score-column">
+                <span class="score-badge ${getScoreClass(rawScore)}">${displayScore}</span>
+                <span class="tier-mini tier-${tier}">${escapeHtml(tier)}</span>
+            </td>
+            <td>
+                <div style="font-weight:600;">${escapeHtml(action)}</div>
+                ${signalNote ? `<div style="margin-top:4px;color:var(--text-muted);font-size:12px;">${escapeHtml(signalNote)}</div>` : ''}
+                ${committeeContextHtml}
+            </td>
+        `;
+        tbody.appendChild(row);
+    });
+}
+
+// Instant Real-Time Client-Side Table Filter & Search
+function filterLeadResultsTable() {
+    const allLeads = window.currentPipelineLeads || [];
+    if (!allLeads.length) return;
+    
+    const search = (document.getElementById('leadTableSearch')?.value || '').toLowerCase().trim();
+    const roleFilter = document.getElementById('leadTableRoleFilter')?.value || 'all';
+    const delivFilter = document.getElementById('leadTableDeliverabilityFilter')?.value || 'all';
+
+    const filtered = allLeads.filter(lead => {
+        if (search) {
+            const text = `${lead.name || ''} ${lead.title || ''} ${lead.company || ''} ${lead.email || ''}`.toLowerCase();
+            if (!text.includes(search)) return false;
+        }
+        if (roleFilter !== 'all') {
+            const role = String(lead.buying_committee_role || '').toLowerCase();
+            if (role !== roleFilter) return false;
+        }
+        if (delivFilter !== 'all') {
+            const tier = String(lead.deliverability_tier || '').toLowerCase();
+            if (!tier.includes(delivFilter)) return false;
+        }
+        return true;
+    });
+
+    renderLeadsRows(filtered);
+}
+
+function resetLeadTableFilters() {
+    const searchInput = document.getElementById('leadTableSearch');
+    const roleSelect = document.getElementById('leadTableRoleFilter');
+    const delivSelect = document.getElementById('leadTableDeliverabilityFilter');
+    if (searchInput) searchInput.value = '';
+    if (roleSelect) roleSelect.value = 'all';
+    if (delivSelect) delivSelect.value = 'all';
+    renderLeadsRows(window.currentPipelineLeads || []);
+}
+
 
 function renderRevenueIntelligencePanel(intelligence, leads, pipelineType) {
     const panel = document.getElementById('revenueIntelligencePanel');
