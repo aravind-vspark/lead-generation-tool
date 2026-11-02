@@ -14,7 +14,12 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 import requests
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    def load_dotenv(*args, **kwargs):
+        return False
 
 
 logger = logging.getLogger(__name__)

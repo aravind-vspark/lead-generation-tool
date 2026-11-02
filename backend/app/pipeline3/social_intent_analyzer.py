@@ -13,7 +13,12 @@ import re
 from typing import Any, Dict, List
 
 import requests
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    def load_dotenv(*args, **kwargs):
+        return False
 
 
 load_dotenv()

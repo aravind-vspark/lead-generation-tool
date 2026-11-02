@@ -22,7 +22,12 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    def load_dotenv(*args, **kwargs):
+        return False
 
 load_dotenv()
 
@@ -60,6 +65,9 @@ class EmailDraft:
     error: Optional[str] = None
     created_at: str = ""
     sent_at: Optional[str] = None
+    buying_committee_role: str = ""
+    committee_pitch_angle: str = ""
+    committee_context: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -128,6 +136,12 @@ class OutreachEmailGenerator:
         industry = lead.get("industry", "")
         signal_type = lead.get("signal_type", "")  # Pipeline 1 buying signal
         tier = lead.get("tier", "")                 # Pipeline 1 tier
+        buying_committee_role = lead.get("buying_committee_role", "")
+        committee_pitch_angle = lead.get("committee_pitch_angle", "")
+        committee_context = lead.get("committee_context", "")
+        orig_person = lead.get("original_signal_person", "")
+        orig_title = lead.get("original_signal_title", "")
+
         company_context = lead.get("company_intelligence") or lead.get("company_profile") or {}
         company_description = company_context.get("description", "")
         business_model = company_context.get("business_model", "")
@@ -136,7 +150,16 @@ class OutreachEmailGenerator:
         company_signals = company_context.get("signals") or []
 
         signal_summary = ""
-        if comment:
+        if buying_committee_role == "economic_buyer" and (committee_context or orig_person):
+            if orig_person:
+                signal_summary = (
+                    f"Buying Committee Signal: A colleague at {company or 'the organization'}, "
+                    f"{orig_person} ({orig_title or 'team member'}), recently engaged with discussions on this topic. "
+                    f"Frame outreach strategically for an executive decision maker."
+                )
+            else:
+                signal_summary = f"Account buying committee context: {committee_context}"
+        elif comment:
             signal_summary = (
                 f'They recently engaged with a LinkedIn post, commenting: '
                 f'"{comment[:200]}"'
@@ -162,20 +185,21 @@ class OutreachEmailGenerator:
             industry=industry, icp_topic=icp_topic,
             signal_summary=signal_summary,
             company_summary=company_summary,
+            buying_committee_role=buying_committee_role,
         )
 
         if not self.llm_available or self.llm is None:
-            return self._fallback_email(name, title, company, icp_topic)
+            return self._fallback_email(name, title, company, icp_topic, buying_committee_role, committee_context)
 
         try:
             response = self.llm.invoke(prompt)
-            content = response.content if hasattr(response, "content") else str(response)
-            email = self._parse_email_response(content, name, icp_topic)
+            resp_content = response.content if hasattr(response, "content") else str(response)
+            email = self._parse_email_response(resp_content, name, icp_topic)
             return self._repair_email(email, name, title, company, icp_topic)
         except Exception as exc:
             logger.error(f"LLM email generation failed: {exc}")
             self.llm_available = False
-            return self._fallback_email(name, title, company, icp_topic)
+            return self._fallback_email(name, title, company, icp_topic, buying_committee_role, committee_context)
 
     def _clean_sender_name(self, value: str) -> str:
         value = (value or "").strip()
@@ -232,7 +256,7 @@ class OutreachEmailGenerator:
         return "\n".join(part for part in parts if part)
 
     def _build_prompt(self, *, name, title, company, industry, icp_topic,
-                      signal_summary, company_summary="") -> str:
+                      signal_summary, company_summary="", buying_committee_role="") -> str:
         title_line = f" ({title})" if title else ""
         company_line = f" at {company}" if company else ""
         industry_line = f" in the {industry} industry" if industry else ""
@@ -241,13 +265,31 @@ class OutreachEmailGenerator:
             sender_label = f"{sender_label} from {self.sender_company}"
         signoff = self._signature()
 
+        committee_guidance = ""
+        if buying_committee_role == "economic_buyer":
+            committee_guidance = (
+                "ROLE CONTEXT: The recipient is an Economic Buyer (Executive / C-level / VP). "
+                "Focus on top-level business outcomes, revenue impact, risk reduction, or ROI. "
+                "If an internal team signal is noted, reference it naturally (e.g. 'noticed your team was discussing challenges with...').\n"
+            )
+        elif buying_committee_role == "operational_evaluator":
+            committee_guidance = (
+                "ROLE CONTEXT: The recipient is an Operational Evaluator (Director / Manager / Technical Lead). "
+                "Focus on workflow efficiency, implementation ease, and team productivity.\n"
+            )
+        elif buying_committee_role == "initiator":
+            committee_guidance = (
+                "ROLE CONTEXT: The recipient is an Initiator (engaged directly with the post/topic). "
+                "Reference their specific comment or interest directly and propose exchanging thoughts.\n"
+            )
+
         return f"""You are a world-class B2B cold-email copywriter.
 Write a SHORT, personalised cold-outreach email (max 120 words body) for:
 
 Recipient: {name}{title_line}{company_line}{industry_line}
 {signal_summary}
 {company_summary}
-
+{committee_guidance}
 Sender: {sender_label}
 Value proposition: {self.sender_value_prop}
 Topic/solution: {icp_topic}
@@ -332,18 +374,29 @@ BODY:
             subject = f"Quick question about {icp_topic}" if icp_topic else "Quick question"
         return {"subject": subject, "body": body}
 
-    def _fallback_email(self, name, title, company, icp_topic):
-        title_ref = f"As a {title}" if title else "In your role"
-        company_ref = f" at {company}" if company else ""
+    def _fallback_email(self, name, title, company, icp_topic, buying_committee_role="", committee_context=""):
+        first_name = str(name or "there").split()[0]
         topic_ref = icp_topic or "improving your workflow"
-        subject = f"Quick question about {topic_ref}"
-        body = (
-            f"Hi {name},\n\n"
-            f"{title_ref}{company_ref}, I thought you might be interested in how "
-            f"{self.sender_company} is helping teams with {topic_ref}.\n\n"
-            f"Would a brief 15-minute call next week work for you?\n\n"
-            f"{self._signature()}"
-        )
+        if buying_committee_role == "economic_buyer":
+            subject = f"Scaling {topic_ref} at {company}" if company else f"Quick question regarding {topic_ref}"
+            body = (
+                f"Hi {first_name},\n\n"
+                f"Noticed your team has recently been exploring solutions around {topic_ref}.\n\n"
+                f"At {self.sender_company}, we partner with leadership to drive measurable outcomes and accelerate {topic_ref}. "
+                f"Would a brief 10-minute chat next week make sense to see how we compare?\n\n"
+                f"{self._signature()}"
+            )
+        else:
+            title_ref = f"As a {title}" if title else "In your role"
+            company_ref = f" at {company}" if company else ""
+            subject = f"Quick question about {topic_ref}"
+            body = (
+                f"Hi {first_name},\n\n"
+                f"{title_ref}{company_ref}, I thought you might be interested in how "
+                f"{self.sender_company} is helping teams with {topic_ref}.\n\n"
+                f"Would a brief 15-minute call next week work for you?\n\n"
+                f"{self._signature()}"
+            )
         return {"subject": subject, "body": body}
 
 
@@ -384,6 +437,11 @@ def normalize_lead(lead: Dict, pipeline_source: str = "") -> Dict:
             "intent_analysis": {},
             "company_profile": lead.get("company_profile") or inner.get("company_profile") or {},
             "company_intelligence": lead.get("company_intelligence") or inner.get("company_intelligence") or {},
+            "buying_committee_role": lead.get("buying_committee_role") or inner.get("buying_committee_role", ""),
+            "committee_pitch_angle": lead.get("committee_pitch_angle") or inner.get("committee_pitch_angle", ""),
+            "committee_context": lead.get("committee_context") or inner.get("committee_context", ""),
+            "original_signal_person": lead.get("original_signal_person") or inner.get("original_signal_person", ""),
+            "original_signal_title": lead.get("original_signal_title") or inner.get("original_signal_title", ""),
         }
 
     # Pipeline 2 — flat dict, company might be dict or string
@@ -418,6 +476,11 @@ def normalize_lead(lead: Dict, pipeline_source: str = "") -> Dict:
         "intent_analysis": intent,
         "company_profile": lead.get("company_profile") or {},
         "company_intelligence": lead.get("company_intelligence") or {},
+        "buying_committee_role": lead.get("buying_committee_role", ""),
+        "committee_pitch_angle": lead.get("committee_pitch_angle", ""),
+        "committee_context": lead.get("committee_context", ""),
+        "original_signal_person": lead.get("original_signal_person", ""),
+        "original_signal_title": lead.get("original_signal_title", ""),
     }
 
 
@@ -532,6 +595,9 @@ def draft_emails(
             pipeline_source=pipeline_source,
             status="draft",
             created_at=datetime.now().isoformat(),
+            buying_committee_role=lead.get("buying_committee_role", ""),
+            committee_pitch_angle=lead.get("committee_pitch_angle", ""),
+            committee_context=lead.get("committee_context", ""),
         )
         drafts.append(draft.to_dict())
         result.drafted += 1
@@ -610,30 +676,29 @@ def send_draft(file_id: str, draft_id: str) -> dict:
         return {"success": False, "error": "No recipient email"}
 
     sender = EmailSenderTool()
-    if not sender.gmail_provider:
-        return {"success": False,
-                "error": "Gmail not configured (set GMAIL_EMAIL + GMAIL_APP_PASSWORD)"}
-
-    sender_name = os.getenv("SENDER_NAME", os.getenv("GMAIL_EMAIL", ""))
+    sender_name = os.getenv("SENDER_NAME", os.getenv("GMAIL_EMAIL", os.getenv("SMTP_FROM_NAME", "Sales Team")))
 
     try:
-        success = sender.send_email(
+        dispatch_res = sender.send_outreach(
             to_email=target["to_email"],
             subject=target["subject"],
             body=target["body"],
+            lead_metadata=target,
             from_name=sender_name,
         )
 
-        if success:
+        if dispatch_res.get("success"):
             target["status"] = "sent"
             target["sent_at"] = datetime.now().isoformat()
+            target["provider_used"] = dispatch_res.get("provider", "unknown")
             _save_drafts(file_id, drafts)
-            return {"success": True, "message": f"Email sent to {target['to_email']}"}
+            msg = dispatch_res.get("message") or f"Email sent to {target['to_email']} via {target['provider_used']}"
+            return {"success": True, "message": msg, "provider": target["provider_used"]}
         else:
             target["status"] = "failed"
-            target["error"] = "send_email returned False"
+            target["error"] = dispatch_res.get("error") or "Send dispatch failed"
             _save_drafts(file_id, drafts)
-            return {"success": False, "error": "Send failed — check Gmail config"}
+            return {"success": False, "error": target["error"], "provider": dispatch_res.get("provider")}
 
     except Exception as exc:
         target["status"] = "failed"

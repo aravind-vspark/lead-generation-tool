@@ -224,6 +224,9 @@ def init_company_intelligence_db(db_path: str = DEFAULT_DB_PATH) -> None:
         """
     )
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(company_id)")
+    _ensure_column(cursor, "contacts", "buying_committee_role", "TEXT DEFAULT 'initiator'")
+    _ensure_column(cursor, "contacts", "committee_pitch_angle", "TEXT")
+    _ensure_column(cursor, "contacts", "committee_context", "TEXT")
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS lead_company_links (
@@ -507,8 +510,9 @@ class CompanyIntelligenceStore:
                 """
                 INSERT INTO contacts (
                     id, company_id, name, title, email, linkedin_url, phone,
-                    department, seniority, source_pipeline, observed_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    department, seniority, source_pipeline, observed_at, updated_at,
+                    buying_committee_role, committee_pitch_angle, committee_context
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     company_id = excluded.company_id,
                     name = COALESCE(NULLIF(excluded.name, ''), contacts.name),
@@ -519,7 +523,10 @@ class CompanyIntelligenceStore:
                     department = COALESCE(NULLIF(excluded.department, ''), contacts.department),
                     seniority = COALESCE(NULLIF(excluded.seniority, ''), contacts.seniority),
                     source_pipeline = excluded.source_pipeline,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    buying_committee_role = COALESCE(NULLIF(excluded.buying_committee_role, ''), contacts.buying_committee_role),
+                    committee_pitch_angle = COALESCE(NULLIF(excluded.committee_pitch_angle, ''), contacts.committee_pitch_angle),
+                    committee_context = COALESCE(NULLIF(excluded.committee_context, ''), contacts.committee_context)
                 """,
                 (
                     contact_id,
@@ -534,6 +541,9 @@ class CompanyIntelligenceStore:
                     profile.get("source_pipeline") or "",
                     now,
                     now,
+                    contact.get("buying_committee_role") or "initiator",
+                    contact.get("committee_pitch_angle") or "",
+                    contact.get("committee_context") or "",
                 ),
             )
 
@@ -574,8 +584,26 @@ class CompanyIntelligenceStore:
         profile["locations"] = _fetch_rows(cursor, "SELECT * FROM company_locations WHERE company_id = ? ORDER BY confidence DESC", (company_id,))
         profile["classifications"] = _fetch_rows(cursor, "SELECT * FROM company_classifications WHERE company_id = ? ORDER BY score DESC", (company_id,))
         profile["contacts"] = _fetch_rows(cursor, "SELECT * FROM contacts WHERE company_id = ? ORDER BY updated_at DESC LIMIT 50", (company_id,))
+        profile["buying_committee"] = _fetch_rows(cursor, "SELECT * FROM contacts WHERE company_id = ? ORDER BY CASE buying_committee_role WHEN 'economic_buyer' THEN 1 WHEN 'operational_evaluator' THEN 2 ELSE 3 END, updated_at DESC LIMIT 20", (company_id,))
         conn.close()
         return profile
+
+    def get_company_buying_committee(self, company_id: str) -> List[Dict[str, Any]]:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        rows = _fetch_rows(
+            cursor,
+            """SELECT * FROM contacts WHERE company_id = ?
+               ORDER BY CASE buying_committee_role
+                   WHEN 'economic_buyer' THEN 1
+                   WHEN 'operational_evaluator' THEN 2
+                   ELSE 3
+               END, updated_at DESC LIMIT 20""",
+            (company_id,),
+        )
+        conn.close()
+        return rows
 
     def list_profiles(self, limit: int = 50) -> List[Dict[str, Any]]:
         conn = sqlite3.connect(self.db_path)
@@ -953,6 +981,17 @@ def compact_company_profile(profile: Dict[str, Any]) -> Dict[str, Any]:
         "refresh_after": profile.get("refresh_after"),
         "last_refresh_reason": profile.get("last_refresh_reason") or "",
         "research_plan": profile.get("research_plan") or [],
+        "buying_committee": [
+            {
+                "name": c.get("name"),
+                "title": c.get("title"),
+                "email": c.get("email"),
+                "linkedin_url": c.get("linkedin_url"),
+                "role": c.get("buying_committee_role") or "initiator",
+                "pitch_angle": c.get("committee_pitch_angle") or "",
+            }
+            for c in (profile.get("buying_committee") or profile.get("contacts") or [])[:6]
+        ],
     }
 
 

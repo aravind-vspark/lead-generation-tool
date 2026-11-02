@@ -1144,13 +1144,14 @@ def process_campaign(campaign_id: int, user_id: int, icp_config: Dict):
 # ==================== EMAIL ENDPOINTS ====================
 
 class EmailSettings(BaseModel):
-    """Email configuration - supports company domain and personal email"""
+    """Email configuration - supports company domain, personal email, Smartlead, Instantly, and SMTP pool"""
     email_mode: str = Field(..., description="Email mode: company_domain or personal")
     from_name: Optional[str] = Field(None, description="Sender display name")
     # Company domain fields
     user_email_prefix: Optional[str] = Field(None, description="Email prefix for company domain")
     # Personal email fields
-    provider: Optional[str] = Field(None, description="Email provider: gmail, sendgrid, smtp")
+    provider: Optional[str] = Field(None, description="Email provider: gmail, sendgrid, smtp, smartlead, instantly")
+    outreach_provider: Optional[str] = Field(None, description="Active outreach provider")
     from_email: Optional[str] = Field(None, description="Sender email address")
     # Gmail
     gmail_app_password: Optional[str] = None
@@ -1162,6 +1163,14 @@ class EmailSettings(BaseModel):
     smtp_port: Optional[int] = None
     smtp_username: Optional[str] = None
     smtp_password: Optional[str] = None
+    # Enterprise Outreach Providers
+    smartlead_api_key: Optional[str] = None
+    smartlead_campaign_id: Optional[str] = None
+    instantly_api_key: Optional[str] = None
+    instantly_campaign_id: Optional[str] = None
+
+class DomainCheckRequest(BaseModel):
+    domain: str
 
 class SendEmailRequest(BaseModel):
     lead_id: int
@@ -1220,6 +1229,21 @@ async def save_email_settings(
                 config['smtp_port'] = settings.smtp_port
                 config['smtp_username'] = settings.smtp_username
                 config['smtp_password'] = settings.smtp_password
+            elif settings.provider == 'smartlead':
+                config['smartlead_api_key'] = settings.smartlead_api_key
+                config['smartlead_campaign_id'] = settings.smartlead_campaign_id
+            elif settings.provider == 'instantly':
+                config['instantly_api_key'] = settings.instantly_api_key
+                config['instantly_campaign_id'] = settings.instantly_campaign_id
+            
+            if settings.smartlead_api_key:
+                config['smartlead_api_key'] = settings.smartlead_api_key
+                config['smartlead_campaign_id'] = settings.smartlead_campaign_id
+            if settings.instantly_api_key:
+                config['instantly_api_key'] = settings.instantly_api_key
+                config['instantly_campaign_id'] = settings.instantly_campaign_id
+            if settings.outreach_provider:
+                config['outreach_provider'] = settings.outreach_provider
         
         # Save to database
         cursor.execute('''
@@ -1284,12 +1308,47 @@ async def get_email_settings(current_user: Dict = Depends(get_current_user)):
         else:
             result['provider'] = settings['provider']
             result['from_email'] = settings['from_email']
+
+        if 'config' in settings.keys() and settings['config']:
+            try:
+                cfg = json.loads(settings['config'])
+                result['smartlead_api_key'] = cfg.get('smartlead_api_key')
+                result['smartlead_campaign_id'] = cfg.get('smartlead_campaign_id')
+                result['instantly_api_key'] = cfg.get('instantly_api_key')
+                result['instantly_campaign_id'] = cfg.get('instantly_campaign_id')
+                result['outreach_provider'] = cfg.get('outreach_provider') or settings['provider']
+                result['smtp_host'] = cfg.get('smtp_host')
+                result['smtp_port'] = cfg.get('smtp_port')
+                result['smtp_username'] = cfg.get('smtp_username')
+            except Exception:
+                pass
         
         return result
         
     except Exception as e:
         logger.error(f"Get email settings error: {e}")
         return {"configured": False}
+
+
+@app.post("/api/deliverability/check-domain")
+async def check_domain_deliverability(
+    req: DomainCheckRequest,
+    current_user: Dict = Depends(get_current_user)
+):
+    """Check DNS deliverability health (SPF, DKIM, DMARC, MX) and score for cold outreach."""
+    domain = (req.domain or "").strip().lower()
+    if "@" in domain:
+        domain = domain.split("@", 1)[1]
+    if not domain:
+        raise HTTPException(status_code=400, detail="Valid domain or email address required")
+    try:
+        from backend.app.core.email_providers import DNSDeliverabilityValidator
+        validator = DNSDeliverabilityValidator()
+        report = validator.check_domain(domain)
+        return report
+    except Exception as exc:
+        logger.error(f"DNS deliverability validation error for {domain}: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 def _display_name_from_email(email: str) -> str:
@@ -2530,7 +2589,9 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
                 'icp_title_match_type': lead.get('icp_title_match_type') or _extract_p1(lead, 'icp_title_match_type') or None,
                 'icp_context_match': bool(lead.get('icp_context_match') or _extract_p1(lead, 'icp_context_match')),
                 'icp_context_checks': lead.get('icp_context_checks') or {},
-                'location': _extract_p1(lead, 'location') or None
+                'location': _extract_p1(lead, 'location') or None,
+                'buying_committee_role': lead.get('buying_committee_role') or ('economic_buyer' if any(k in (_extract_p1(lead, 'title') or '').lower() for k in ['ceo', 'founder', 'vp', 'cro', 'cmo', 'cto', 'president', 'owner', 'director']) else 'initiator'),
+                'committee_pitch_angle': lead.get('committee_pitch_angle') or 'verified_signal_executive' 
             } for lead in leads]
         }
         formatted_results = attach_revenue_intelligence(formatted_results, icp_config=config)
@@ -2622,7 +2683,9 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
                 'signal_type': lead.get('signal_type') if isinstance(lead, dict) else None,
                 'signal_description': lead.get('signal_description') if isinstance(lead, dict) else None,
                 'evidence_url': lead.get('evidence_url') if isinstance(lead, dict) else None,
-                'intent_source': lead.get('intent_source') if isinstance(lead, dict) else None
+                'intent_source': lead.get('intent_source') if isinstance(lead, dict) else None,
+                'buying_committee_role': (lead.get('buying_committee_role') if isinstance(lead, dict) else None) or 'economic_buyer',
+                'committee_pitch_angle': (lead.get('committee_pitch_angle') if isinstance(lead, dict) else None) or 'icp_volume_outreach' 
             } for lead in leads_data]
         }
         
@@ -2728,6 +2791,9 @@ def run_pipeline3_background(job_id: str, config: dict, user_id: int):
                 'lead_status': lead.get('lead_status') or lead.get('lead_quality') or lead.get('intent_level') or 'INTENT',
                 'intent_attribution': lead.get('intent_attribution', ''),
                 'icp_title_match_type': lead.get('icp_title_match_type', ''),
+                'buying_committee_role': lead.get('buying_committee_role', ''),
+                'committee_pitch_angle': lead.get('committee_pitch_angle', ''),
+                'committee_context': lead.get('committee_context', ''),
                 'original_signal_person': lead.get('original_signal_person', ''),
                 'original_signal_title': lead.get('original_signal_title', ''),
                 'original_signal_linkedin_url': lead.get('original_signal_linkedin_url', ''),

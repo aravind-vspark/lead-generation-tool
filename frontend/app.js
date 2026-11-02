@@ -522,6 +522,12 @@ document.getElementById('emailProvider')?.addEventListener('change', function() 
     document.getElementById('gmailSettings').style.display = provider === 'gmail' ? 'block' : 'none';
     document.getElementById('sendgridSettings').style.display = provider === 'sendgrid' ? 'block' : 'none';
     document.getElementById('smtpSettings').style.display = provider === 'smtp' ? 'block' : 'none';
+    if (document.getElementById('smartleadSettings')) {
+        document.getElementById('smartleadSettings').style.display = provider === 'smartlead' ? 'block' : 'none';
+    }
+    if (document.getElementById('instantlySettings')) {
+        document.getElementById('instantlySettings').style.display = provider === 'instantly' ? 'block' : 'none';
+    }
 });
 
 // Email settings form submission
@@ -557,6 +563,12 @@ document.getElementById('emailSettingsForm')?.addEventListener('submit', async f
                 settings.smtp_port = parseInt(document.getElementById('smtpPort').value);
                 settings.smtp_username = document.getElementById('smtpUsername').value;
                 settings.smtp_password = document.getElementById('smtpPassword').value;
+            } else if (provider === 'smartlead') {
+                settings.smartlead_api_key = document.getElementById('smartleadApiKey')?.value || '';
+                settings.smartlead_campaign_id = document.getElementById('smartleadCampaignId')?.value || '';
+            } else if (provider === 'instantly') {
+                settings.instantly_api_key = document.getElementById('instantlyApiKey')?.value || '';
+                settings.instantly_campaign_id = document.getElementById('instantlyCampaignId')?.value || '';
             }
         }
         
@@ -709,6 +721,18 @@ async function loadEmailSettings() {
                 document.getElementById('emailProvider').value = settings.provider;
                 document.getElementById('fromEmail').value = settings.from_email;
                 document.getElementById('fromName').value = settings.from_name || '';
+                if (settings.smartlead_api_key && document.getElementById('smartleadApiKey')) {
+                    document.getElementById('smartleadApiKey').value = settings.smartlead_api_key;
+                }
+                if (settings.smartlead_campaign_id && document.getElementById('smartleadCampaignId')) {
+                    document.getElementById('smartleadCampaignId').value = settings.smartlead_campaign_id;
+                }
+                if (settings.instantly_api_key && document.getElementById('instantlyApiKey')) {
+                    document.getElementById('instantlyApiKey').value = settings.instantly_api_key;
+                }
+                if (settings.instantly_campaign_id && document.getElementById('instantlyCampaignId')) {
+                    document.getElementById('instantlyCampaignId').value = settings.instantly_campaign_id;
+                }
             }
             
             // Trigger mode change to show correct sections
@@ -722,6 +746,58 @@ async function loadEmailSettings() {
 
 
 // Send email to lead
+
+// Domain Deliverability Health Check
+document.getElementById('btnCheckDeliverability')?.addEventListener('click', async function() {
+    const fromEmail = document.getElementById('fromEmail')?.value || '';
+    const domainInput = prompt('Enter sending domain or email address to check deliverability health:', fromEmail || 'yourcompany.com');
+    if (!domainInput) return;
+
+    const resDiv = document.getElementById('deliverabilityResult');
+    resDiv.style.display = 'block';
+    resDiv.innerHTML = '<div style="color:var(--text-muted);"><i class="fas fa-spinner fa-spin"></i> Checking SPF, DKIM, DMARC, and MX DNS records...</div>';
+
+    try {
+        const report = await apiRequest('/deliverability/check-domain', {
+            method: 'POST',
+            body: JSON.stringify({ domain: domainInput })
+        });
+
+        const scoreColor = report.score >= 80 ? '#10b981' : report.score >= 50 ? '#f59e0b' : '#ef4444';
+        const statusBadge = report.status === 'ready' 
+            ? '<span style="color:#10b981;font-weight:bold;">READY FOR OUTREACH</span>'
+            : report.status === 'needs_attention'
+                ? '<span style="color:#f59e0b;font-weight:bold;">NEEDS ATTENTION</span>'
+                : '<span style="color:#ef4444;font-weight:bold;">HIGH RISK OF SPAM</span>';
+
+        const recsHtml = (report.recommendations || []).map(r => `<li>${escapeHtml(r)}</li>`).join('');
+
+        resDiv.innerHTML = `
+            <div style="background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.1);padding:14px;border-radius:6px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                    <strong>Domain: <code>${escapeHtml(report.domain)}</code></strong>
+                    <span style="font-size:18px;font-weight:bold;color:${scoreColor};">${report.score}/100</span>
+                </div>
+                <div style="font-size:13px;margin-bottom:8px;">Status: ${statusBadge}</div>
+                <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:8px;font-size:12px;margin-bottom:10px;">
+                    <div style="background:rgba(255,255,255,0.03);padding:6px;border-radius:4px;">
+                        <strong>SPF:</strong> ${report.checks?.spf?.passed ? '✅ Passed' : '❌ Missing'}
+                    </div>
+                    <div style="background:rgba(255,255,255,0.03);padding:6px;border-radius:4px;">
+                        <strong>DMARC:</strong> ${report.checks?.dmarc?.passed ? '✅ Passed' : '❌ Missing'}
+                    </div>
+                    <div style="background:rgba(255,255,255,0.03);padding:6px;border-radius:4px;">
+                        <strong>MX:</strong> ${report.checks?.mx?.passed ? '✅ Passed' : '❌ Missing'}
+                    </div>
+                </div>
+                ${recsHtml ? `<ul style="margin:6px 0 0 18px;font-size:12px;color:var(--text-secondary);">${recsHtml}</ul>` : ''}
+            </div>
+        `;
+    } catch (err) {
+        resDiv.innerHTML = `<div style="color:var(--accent-red);font-size:13px;"><i class="fas fa-exclamation-circle"></i> Check failed: ${escapeHtml(err.message)}</div>`;
+    }
+});
+
 async function sendEmailToLead(leadId) {
     if (!confirm('Send the personalized email to this lead?')) return;
     
@@ -1606,9 +1682,25 @@ async function loadPipelineResults(jobId) {
                 const signalNote = lead.intent_attribution === 'account_intent' && lead.original_signal_person
                     ? `Signal: ${lead.original_signal_person}`
                     : statusLabel;
+                const committeeRole = lead.buying_committee_role || '';
+                let committeeBadge = '';
+                if (committeeRole === 'economic_buyer') {
+                    committeeBadge = '<span class="tier-mini" style="background:#fee2e2;color:#991b1b;border:1px solid #f87171;font-weight:600;margin-top:4px;display:inline-block;"><i class="fas fa-crown"></i> Economic Buyer</span>';
+                } else if (committeeRole === 'operational_evaluator') {
+                    committeeBadge = '<span class="tier-mini" style="background:#e0e7ff;color:#3730a3;border:1px solid #818cf8;font-weight:600;margin-top:4px;display:inline-block;"><i class="fas fa-cogs"></i> Operational Lead</span>';
+                } else if (committeeRole === 'initiator') {
+                    committeeBadge = '<span class="tier-mini" style="background:#f3f4f6;color:#374151;border:1px solid #d1d5db;margin-top:4px;display:inline-block;"><i class="fas fa-user-tag"></i> Initiator</span>';
+                }
+                const committeeContextHtml = lead.committee_context
+                    ? `<div style="margin-top:4px;color:#818cf8;font-size:11px;" title="${escapeAttr(lead.committee_context)}"><i class="fas fa-users"></i> ${escapeHtml(lead.committee_context.length > 70 ? lead.committee_context.substring(0, 70) + '...' : lead.committee_context)}</div>`
+                    : '';
+
                 row.innerHTML = `
                     <td>${escapeHtml(lead.name || 'N/A')}</td>
-                    <td>${escapeHtml(lead.title || 'N/A')}</td>
+                    <td>
+                        <div>${escapeHtml(lead.title || 'N/A')}</div>
+                        ${committeeBadge}
+                    </td>
                     <td>
                         <strong>${escapeHtml(lead.company || lead.company_name || profile.name || 'N/A')}</strong>
                         ${companyMeta.length ? `<div class="company-cell-detail">${companyMeta.map(item => `<span>${escapeHtml(String(item))}</span>`).join('')}</div>` : ''}
@@ -1626,6 +1718,7 @@ async function loadPipelineResults(jobId) {
                     <td>
                         ${escapeHtml(action)}
                         ${signalNote ? `<div style="margin-top:4px;color:var(--text-muted);font-size:12px;">${escapeHtml(signalNote)}</div>` : ''}
+                        ${committeeContextHtml}
                     </td>
                 `;
                 tbody.appendChild(row);

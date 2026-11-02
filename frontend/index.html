@@ -706,7 +706,7 @@
                         <thead>
                             <tr>
                                 <th>Name</th>
-                                <th>Title</th>
+                                <th>Title / Role</th>
                                 <th>Company</th>
                                 <th>Email</th>
                                 <th>LinkedIn</th>
@@ -1025,6 +1025,8 @@
                                 <option value="">-- Choose Email Provider --</option>
                                 <option value="gmail">Gmail (Easy Setup - Testing)</option>
                                 <option value="sendgrid">SendGrid (Professional - Recommended)</option>
+                                <option value="smartlead">Smartlead (Enterprise Cold Outreach)</option>
+                                <option value="instantly">Instantly.ai (Multi-Inbox Cold Email)</option>
                                 <option value="smtp">Custom SMTP</option>
                             </select>
                             <small>Gmail for testing, SendGrid for production outreach</small>
@@ -1113,6 +1115,49 @@
                             <label for="smtpPassword">SMTP Password</label>
                             <input type="password" id="smtpPassword" placeholder="your-password">
                         </div>
+                    </div>
+
+                    <!-- Smartlead Settings -->
+                    <div id="smartleadSettings" class="form-section" style="display: none;">
+                        <h3><i class="fas fa-rocket"></i> Smartlead Configuration</h3>
+                        <div class="form-group">
+                            <label for="smartleadApiKey">Smartlead API Key</label>
+                            <input type="password" id="smartleadApiKey" placeholder="sl_live_xxxxxxxxxxxxxxxx">
+                            <small>API key from your Smartlead account settings</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="smartleadCampaignId">Default Campaign ID (Optional)</label>
+                            <input type="text" id="smartleadCampaignId" placeholder="e.g. 123456">
+                            <small>Leads can be automatically pushed to this warm-up campaign</small>
+                        </div>
+                    </div>
+
+                    <!-- Instantly Settings -->
+                    <div id="instantlySettings" class="form-section" style="display: none;">
+                        <h3><i class="fas fa-bolt"></i> Instantly.ai Configuration</h3>
+                        <div class="form-group">
+                            <label for="instantlyApiKey">Instantly API Key</label>
+                            <input type="password" id="instantlyApiKey" placeholder="xxxxxxxxxxxxxxxxxxxxxxxx">
+                            <small>API key from your Instantly dashboard</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="instantlyCampaignId">Default Campaign ID (Optional)</label>
+                            <input type="text" id="instantlyCampaignId" placeholder="e.g. campaign_uuid">
+                        </div>
+                    </div>
+
+                    <!-- Domain Deliverability Health Check Widget -->
+                    <div class="form-section" style="border: 1px solid rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.05); border-radius: 8px; padding: 18px; margin-top: 20px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                            <h3 style="margin: 0; font-size: 16px;"><i class="fas fa-shield-alt" style="color: #6366f1;"></i> Domain Deliverability Health Check</h3>
+                            <button type="button" id="btnCheckDeliverability" class="btn btn-secondary btn-sm" style="padding: 6px 14px; font-size: 13px; cursor: pointer;">
+                                <i class="fas fa-stethoscope"></i> Check DNS Health
+                            </button>
+                        </div>
+                        <p style="margin: 0 0 10px 0; font-size: 13px; color: var(--text-secondary);">
+                            Live validation of SPF, DKIM, DMARC, and MX records to maximize inbox delivery and protect sender reputation.
+                        </p>
+                        <div id="deliverabilityResult" style="display: none; margin-top: 12px;"></div>
                     </div>
 
                     <div class="form-actions">

@@ -10,7 +10,12 @@ import logging
 import json
 import re
 from typing import Any, Dict, List, Optional
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    def load_dotenv(*args, **kwargs):
+        return False
 from pathlib import Path
 
 load_dotenv()

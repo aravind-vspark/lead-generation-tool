@@ -8,7 +8,12 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    def load_dotenv(*args, **kwargs):
+        return False
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -477,6 +482,15 @@ def _recommended_action_for_status(lead: Dict) -> str:
     return lead.get("recommended_action") or "Review LinkedIn evidence before outreach."
 
 
+def _detect_committee_role(title: str) -> str:
+    t = str(title or "").lower()
+    if re.search(r"\b(ceo|founder|co-founder|cro|cmo|cto|coo|chief|vp|vice president|president|owner|partner|managing director)\b", t):
+        return "economic_buyer"
+    if re.search(r"\b(director|head of|lead|manager|operations|engineer|architect)\b", t):
+        return "operational_evaluator"
+    return "initiator"
+
+
 def _apply_intent_lead_status(
     lead: Dict,
     icp_inputs: Dict,
@@ -488,6 +502,8 @@ def _apply_intent_lead_status(
     lead["lead_status"] = INTENT_EMAIL_READY if _has_email(lead) else INTENT_LINKEDIN_READY
     lead["lead_quality"] = quality or lead.get("lead_quality") or lead["lead_status"]
     lead["intent_attribution"] = attribution or ("person_intent" if exact_person else "account_intent")
+    if not lead.get("buying_committee_role"):
+        lead["buying_committee_role"] = _detect_committee_role(lead.get("title")) if exact_person else "economic_buyer"
     lead["recommended_action"] = _recommended_action_for_status(lead)
     return lead
 
@@ -527,6 +543,11 @@ def _merge_apollo_profile(lead: Dict, res: Dict) -> Dict:
 
 
 def _build_alternate_lead(source_lead: Dict, person: Dict, icp_inputs: Dict) -> Dict:
+    role = _detect_committee_role(person.get("title"))
+    comm_ctx = (
+        f"Triggered by team engagement from {source_lead.get('name', 'a team member')} "
+        f"({source_lead.get('title', 'colleague')}) discussing: {source_lead.get('comment_text') or source_lead.get('post_context') or 'industry solutions'}."
+    )
     alternate = {
         "name": person.get("name"), "title": person.get("title"),
         "company": person.get("company") or source_lead.get("company"),
@@ -537,17 +558,20 @@ def _build_alternate_lead(source_lead: Dict, person: Dict, icp_inputs: Dict) -> 
         "phone": person.get("phone"), "location": person.get("location"),
         "linkedin_url": person.get("linkedin_url"), "seniority": person.get("seniority"),
         "department": person.get("department"), "organization_id": person.get("organization_id") or source_lead.get("organization_id"),
-        "intent_score": source_lead.get("intent_score", 0),
-        "signals_found": list(source_lead.get("signals_found") or []) + ["alternate_buyer_at_intent_account"],
+        "intent_score": max(int(source_lead.get("intent_score") or 0), 65),
+        "signals_found": list(source_lead.get("signals_found") or []) + ["account_buying_committee_member"],
         "intent_analysis": source_lead.get("intent_analysis") or {},
-        "engagement_type": "alternate_contact", "source_post": source_lead.get("source_post"),
+        "engagement_type": "buying_committee_contact", "source_post": source_lead.get("source_post"),
         "post_context": source_lead.get("post_context"), "comment_text": source_lead.get("comment_text"),
         "collector_provider": source_lead.get("collector_provider"), "source_pipeline": "pipeline3",
-        "lead_status": ACCOUNT_INTENT_ALT_CONTACT, "lead_quality": ACCOUNT_INTENT_ALT_CONTACT,
+        "lead_status": ACCOUNT_INTENT_ALT_CONTACT, "lead_quality": "BUYING_COMMITTEE",
         "intent_attribution": "account_intent", "original_signal_person": source_lead.get("name"),
         "original_signal_title": source_lead.get("title"), "original_signal_linkedin_url": source_lead.get("linkedin_url"),
         "alternate_for_lead": source_lead.get("linkedin_url") or source_lead.get("name") or source_lead.get("company"),
         "enrichment_status": "apollo_alternate_search",
+        "buying_committee_role": role,
+        "committee_pitch_angle": "executive_team_signal" if role == "economic_buyer" else "operational_workflow",
+        "committee_context": comm_ctx,
         "intent_justification": (source_lead.get("social_intent_analysis") or {}).get("intent_justification"),
     }
     alternate["icp_title_match_type"] = _title_match_type(alternate.get("title"), icp_inputs)
@@ -883,21 +907,34 @@ def run_pipeline(icp_inputs: Dict) -> Dict:
             _merge_apollo_profile(lead, res)
             lead.update(resolver.enrich_lead_identity(lead, icp_inputs))
 
-        if route in {POST_AUTHOR_TOPIC_INTENT, COMMENTER_DIRECT_INTENT} and _is_usable_profile_url(lead.get("linkedin_url")):
+        is_direct = route in {POST_AUTHOR_TOPIC_INTENT, COMMENTER_DIRECT_INTENT} and _is_usable_profile_url(lead.get("linkedin_url"))
+        if is_direct:
             _apply_intent_lead_status(lead, icp_inputs, exact_person=True, attribution="person_intent", quality=route)
+            if not lead.get("buying_committee_role"):
+                lead["buying_committee_role"] = _detect_committee_role(lead.get("title"))
             if _has_email(lead) or (P3_KEEP_LINKEDIN_READY_PERSONAS and _is_contact_ready_lead(lead)):
                 final.append(lead)
-                continue
 
-        # Low-level commenters and direct-person misses still carry account
-        # intent. Use the resolved company domain to find target buyers.
-        if P3_ENABLE_ALT_CONTACT_SEARCH and _present(lead.get("company_domain")):
-            alt_result = apollo.search_alternate_contacts(company_domain=lead.get("company_domain"), titles=_expanded_title_candidates(icp_inputs), locations=_csv_values(icp_inputs.get("locations")), limit=P3_MAX_ALT_CONTACTS_PER_ACCOUNT)
+        # Multi-Threaded Buying Committee Discovery:
+        # If the direct persona is not an executive (or has no email), search for the
+        # Economic Buyer (VP/C-Level) at their company so the sales rep reaches the budget holder.
+        need_committee = (
+            not is_direct 
+            or not _has_email(lead) 
+            or lead.get("buying_committee_role") != "economic_buyer"
+        )
+        if P3_ENABLE_ALT_CONTACT_SEARCH and _present(lead.get("company_domain")) and need_committee:
+            alt_result = apollo.search_alternate_contacts(
+                company_domain=lead.get("company_domain"),
+                titles=_expanded_title_candidates(icp_inputs),
+                locations=_csv_values(icp_inputs.get("locations")),
+                limit=P3_MAX_ALT_CONTACTS_PER_ACCOUNT,
+            )
             for person in alt_result.get("people") or []:
                 alternate = _build_alternate_lead(lead, person, icp_inputs)
                 if _is_contact_ready_lead(alternate):
                     alternate_candidates.append(alternate)
-        else:
+        elif not is_direct:
             review_signals.append(_review_signal_from_lead(lead))
     final_keys = {lead.get("email") or lead.get("linkedin_url") or f"{lead.get('name')}|{lead.get('company')}" for lead in final}
     for alternate in alternate_candidates:

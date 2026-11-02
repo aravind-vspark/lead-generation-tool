@@ -7,12 +7,20 @@ import re
 import os
 import socket
 import smtplib
-import dns.resolver
 import logging
 from typing import Dict, Optional, List
 from dataclasses import dataclass
 from enum import Enum
-import requests
+
+try:
+    import dns.resolver
+except ImportError:
+    dns = None
+
+try:
+    import requests
+except ImportError:
+    requests = None
 
 class EmailStatus(Enum):
     """Email validation status"""
@@ -188,6 +196,14 @@ class EmailValidator:
         Returns None when local DNS is inconclusive, so production drafting
         does not reject good Apollo emails because of a temporary DNS timeout.
         """
+        if dns is None:
+            try:
+                socket.getaddrinfo(domain, 25)
+                return True
+            except Exception:
+                return None
+        if dns is None:
+            return None
         try:
             mx_records = dns.resolver.resolve(domain, 'MX')
             return len(mx_records) > 0
