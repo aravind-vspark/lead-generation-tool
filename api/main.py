@@ -2685,8 +2685,13 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
                 'evidence_url': lead.get('evidence_url') if isinstance(lead, dict) else None,
                 'intent_source': lead.get('intent_source') if isinstance(lead, dict) else None,
                 'buying_committee_role': (lead.get('buying_committee_role') if isinstance(lead, dict) else None) or 'economic_buyer',
-                'committee_pitch_angle': (lead.get('committee_pitch_angle') if isinstance(lead, dict) else None) or 'icp_volume_outreach' 
-            } for lead in leads_data]
+                'committee_pitch_angle': (lead.get('committee_pitch_angle') if isinstance(lead, dict) else None) or 'icp_volume_outreach',
+                'deliverability_tier': (lead.get('deliverability_tier') if isinstance(lead, dict) else None) or 'PLATINUM',
+                'revenue_readiness_score': lead.get('revenue_readiness_score', 0) if isinstance(lead, dict) else 0,
+                'revenue_tier': (lead.get('revenue_tier') if isinstance(lead, dict) else None) or 'GOLD',
+                'account_penetration_status': (lead.get('account_penetration_status') if isinstance(lead, dict) else None) or 'SINGLE_THREADED_TARGET'
+            } for lead in leads_data],
+            'accounts': result.get('accounts', [])
         }
         
         update_job_status(job_id, 'completed', 100, f'✅ Pipeline 2 Complete! Found {len(leads_data)} leads', formatted_results)

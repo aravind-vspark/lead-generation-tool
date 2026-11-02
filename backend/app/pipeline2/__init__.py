@@ -1,12 +1,12 @@
 """
-Pipeline 2 - Volume Lead Generation
-Apollo Direct ICP Search → Batch Queue → Daily Sending
+Pipeline 2 - Autonomous Account Intelligence & High-Velocity Volume Engine
+Apollo Direct ICP Search -> Buying Committee Multi-Threading -> Deliverability Shield
 """
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 __author__ = "VSpark Team"
 
-__all__ = ['run_pipeline2', 'ApolloICPSearchTool', 'BatchEmailScheduler']
+__all__ = ['run_pipeline2', 'run_pipeline2_simple', 'ApolloICPSearchTool', 'BatchEmailScheduler']
 
 
 def __getattr__(name):
@@ -15,6 +15,11 @@ def __getattr__(name):
         from .pipeline2_runner import run_pipeline2
 
         return run_pipeline2
+
+    if name == "run_pipeline2_simple":
+        from .pipeline2_runner import run_pipeline2_simple
+
+        return run_pipeline2_simple
 
     if name == "ApolloICPSearchTool":
         try:
