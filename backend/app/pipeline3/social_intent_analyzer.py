@@ -58,6 +58,26 @@ VENDOR_PATTERNS = [
     r"\bsign up\b",
 ]
 
+PASSIVE_COMMENT_PATTERNS = [
+    r"^(totally\s+agree|agree|great\s+post|well\s+said|thanks\s+for\s+sharing|congrats|congratulations|insightful|spot\s+on|100%|true|kudos|nice)[\.!\s]*$"
+]
+
+JOB_REQUISITION_PATTERNS = [
+    r"\bwe(?:'re| are)\s+hiring\b",
+    r"\bjob\s+opening\b",
+    r"\bopen\s+role\b",
+    r"\bapply\s+(?:here|now|at)\b",
+    r"\bsend\s+(?:your\s+)?(?:resume|cv)\b",
+    r"\bjoin\s+(?:our|the)\s+team\b",
+    r"\blooking\s+(?:for|to\s+hire)\s+(?:an?|experienced|senior|junior)\s+[\w\s]{1,30}\s+(?:engineer|developer|technician|specialist|manager|lead)\s+to\s+join\b",
+]
+
+RECRUITMENT_TITLES = [
+    "talent acquisition", "recruiter", "sourcer", "headhunter", "staffing",
+    "human resources", "people operations", "talent partner"
+]
+
+
 
 def _as_text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
@@ -106,15 +126,20 @@ class SocialIntentAnalyzer:
                         {
                             "role": "system",
                             "content": (
-                                "You are a B2B sales-intelligence analyst. "
-                                "Return strict JSON only. Separate real buyers with "
-                                "operational pain from vendors, consultants, generic "
-                                "thought leadership, job seekers, and spam. For a LinkedIn "
-                                "post author, concrete discussion of the ICP topic/domain "
-                                "can qualify as account intent even when the title is not "
-                                "an exact match. For a commenter, only explicit pain, "
-                                "solution search, recommendation requests, or evaluation "
-                                "language should qualify as direct person intent."
+                                "You are an elite B2B sales-intelligence analyst. "
+                                "Return strict JSON only. Separate real buyers with operational pain from "
+                                "job requisitions, vendors, consultants, and passive commentary.\n"
+                                "STRICT RULES:\n"
+                                "1. RECRUITMENT & JOB POSTINGS: Posts advertising open job roles, hiring announcements, "
+                                "or recruiters seeking candidates (e.g., 'we are hiring', 'looking for an engineer', 'apply here') "
+                                "are NOT solution buyers unless the user's ICP explicitly targets HR/Staffing. Set true_buyer_intent=false.\n"
+                                "2. COMMENTER INDEPENDENCE: For a commenter, judge intent strictly on their actual COMMENT TEXT. "
+                                "Passive agreements (e.g. 'totally agree', 'well said', 'thanks for sharing') have ZERO buyer intent (true_buyer_intent=false). "
+                                "Only commenters asking for tool recommendations, sharing internal operational pain, or evaluating options qualify.\n"
+                                "3. CONSULTANTS & AGENCIES: If the person runs an agency or IT consultancy dispensing generic advice "
+                                "to promote their services, set true_buyer_intent=false, is_vendor_spam=true.\n"
+                                "4. TRUE BUYERS: Real operational leaders (Directors, VPs, C-level at end-user companies) actively "
+                                "discussing challenges, bottlenecks, software migrations, or solution evaluations in the user's ICP."
                             ),
                         },
                         {"role": "user", "content": prompt},
@@ -184,32 +209,71 @@ class SocialIntentAnalyzer:
         post = _as_text(lead.get("post_context") or lead.get("post_text"))
         title = _as_text(lead.get("title"))
         company = _as_text(lead.get("company") or lead.get("company_name"))
-        text = f"{comment} {post}".lower()
+        engagement = lead.get("engagement_type") or "author"
+        combined_text = f"{comment} {post}".lower()
 
-        buyer_hits = [pattern for pattern in BUYER_PATTERNS if re.search(pattern, text, re.IGNORECASE)]
-        vendor_hits = [pattern for pattern in VENDOR_PATTERNS if re.search(pattern, text, re.IGNORECASE)]
+        # Dynamic ICP Context: check if user specifically targets HR / Recruiting
+        icp_topic = str(icp_inputs.get("topic") or "").lower()
+        icp_titles = str(icp_inputs.get("titles") or "").lower()
+        user_targets_hr = any(t in icp_topic for t in ["recruit", "staffing", "talent", "hr tech", "human resources", "headhunter"]) or any(t in icp_titles for t in ["recruiter", "talent", "hr", "people ops"])
+
+        # 1. Dynamic Job Requisition & Recruiter Shield (only active if user is NOT targeting HR)
+        if not user_targets_hr:
+            is_recruiter = any(t in title.lower() for t in RECRUITMENT_TITLES)
+            is_job_post = any(re.search(p, combined_text, re.IGNORECASE) for p in JOB_REQUISITION_PATTERNS)
+            if is_recruiter or is_job_post:
+                return {
+                    "true_buyer_intent": False,
+                    "is_vendor_spam": True,
+                    "intent_score": 15,
+                    "intent_justification": "Employment job posting or recruiter activity, not a B2B technology/solution buyer.",
+                    "signals": ["job_requisition_filtered"],
+                    "recommended_route": "drop",
+                }
+
+        # 2. Commenter Independence: Evaluate commenters strictly on their OWN comment text
+        if engagement == "commenter":
+            comment_lower = comment.strip().lower()
+            is_passive = any(re.match(p, comment_lower) for p in PASSIVE_COMMENT_PATTERNS)
+            if is_passive:
+                return {
+                    "true_buyer_intent": False,
+                    "is_vendor_spam": False,
+                    "intent_score": 30,
+                    "intent_justification": f"Passive engagement comment ('{comment}'), no active buyer intent.",
+                    "signals": ["passive_comment_only"],
+                    "recommended_route": "account_level",
+                }
+            # Commenter must have buyer patterns in their actual comment
+            buyer_hits = [pattern for pattern in BUYER_PATTERNS if re.search(pattern, comment, re.IGNORECASE)]
+            vendor_hits = [pattern for pattern in VENDOR_PATTERNS if re.search(pattern, comment, re.IGNORECASE)]
+        else:
+            buyer_hits = [pattern for pattern in BUYER_PATTERNS if re.search(pattern, post, re.IGNORECASE)]
+            vendor_hits = [pattern for pattern in VENDOR_PATTERNS if re.search(pattern, post, re.IGNORECASE)]
 
         icp_terms = _keyword_tokens(icp_inputs.get("topic"), icp_inputs.get("domains"), icp_inputs.get("industries"))
         signal_terms = _keyword_tokens(comment, post, company)
         overlap = len(icp_terms.intersection(signal_terms))
 
-        engagement = lead.get("engagement_type") or "author"
         score = int((lead.get("intent_analysis") or {}).get("intent_score") or lead.get("intent_score") or 0)
         if buyer_hits:
-            score = max(score, 65)
-        if engagement == "commenter" and overlap >= 2:
-            score = max(score, 55)
+            score = max(score, 75)
+        elif engagement == "commenter" and overlap >= 2:
+            score = max(score, 50)
+        elif engagement == "author" and overlap >= 3:
+            score = max(score, 60)
+
         if vendor_hits and not buyer_hits:
-            score = min(score, 25)
+            score = min(score, 20)
 
         true_buyer = bool(score >= 45 and not (vendor_hits and not buyer_hits))
-        route = "direct_person" if _is_senior_or_functional(title) else "account_level"
+        route = "direct_person" if _is_senior_or_functional(title) and buyer_hits else "account_level"
         return {
             "true_buyer_intent": true_buyer,
             "is_vendor_spam": bool(vendor_hits and not buyer_hits),
             "intent_score": max(0, min(score, 100)),
             "intent_justification": (
-                "Matched explicit buyer pain/solution language."
+                "Matched explicit buyer pain/solution language in their comment/post."
                 if buyer_hits else
                 "Engaged with a relevant LinkedIn intent discussion."
                 if true_buyer else

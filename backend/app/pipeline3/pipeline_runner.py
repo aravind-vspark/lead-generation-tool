@@ -337,7 +337,11 @@ def _semantic_fit(lead: Dict, icp_inputs: Dict) -> Dict[str, Any]:
 
 
 def _has_strong_buyer_language(lead: Dict) -> bool:
-    text = _signal_text(lead)
+    engagement = str(lead.get("engagement_type") or "author").lower()
+    if engagement == "commenter":
+        text = str(lead.get("comment_text") or "").lower()
+    else:
+        text = _signal_text(lead)
     patterns = [
         r"\blooking for\b",
         r"\brecommend(?:ation|ations)?\b",
@@ -389,6 +393,61 @@ def _is_student_or_jobseeker_signal(lead: Dict) -> bool:
     return any(pattern in text for pattern in patterns)
 
 
+
+JOB_REQUISITION_PATTERNS = [
+    r"\bwe(?:'re| are)\s+hiring\b",
+    r"\bjob\s+opening\b",
+    r"\bopen\s+role\b",
+    r"\bapply\s+(?:here|now|at)\b",
+    r"\bsend\s+(?:your\s+)?(?:resume|cv)\b",
+    r"\bjoin\s+(?:our|the)\s+team\b",
+    r"\blooking\s+(?:for|to\s+hire)\s+(?:an?|experienced|senior|junior)\s+[\w\s]{1,30}\s+(?:engineer|developer|technician|specialist|manager|lead)\s+to\s+join\b",
+]
+
+RECRUITMENT_TITLES = [
+    "talent acquisition", "recruiter", "sourcer", "headhunter", "staffing",
+    "human resources", "people operations", "talent partner"
+]
+
+
+def _is_recruitment_or_job_posting(lead: Dict, icp_inputs: Dict) -> bool:
+    topic = str(icp_inputs.get("topic") or "").lower()
+    titles = str(icp_inputs.get("titles") or "").lower()
+    user_targets_hr = any(t in topic for t in ["recruit", "staffing", "talent", "hr tech", "human resources", "headhunter"]) or any(t in titles for t in ["recruiter", "talent", "hr", "people ops"])
+    if user_targets_hr:
+        return False
+
+    title = str(lead.get("title") or "").lower()
+    if any(t in title for t in RECRUITMENT_TITLES):
+        return True
+
+    text = f"{lead.get('comment_text', '')} {lead.get('post_context', '')}".lower()
+    return any(re.search(p, text) for p in JOB_REQUISITION_PATTERNS)
+
+
+def _is_stale_signal(posted_at: Any, max_days: int = 90) -> bool:
+    if not posted_at:
+        return False
+    text = str(posted_at).strip().lower()
+    if "year" in text:
+        return True
+    m_month = re.search(r"(\d+)\s+month", text)
+    if m_month:
+        return (int(m_month.group(1)) * 30) > max_days
+    m_week = re.search(r"(\d+)\s+week", text)
+    if m_week:
+        return (int(m_week.group(1)) * 7) > max_days
+    clean_date = text.split("t")[0]
+    for fmt in ("%Y-%m-%d", "%b %d, %Y", "%d %b %Y", "%m/%d/%Y"):
+        try:
+            from datetime import datetime
+            dt = datetime.strptime(clean_date[:10], fmt)
+            return (datetime.utcnow() - dt).days > max_days
+        except Exception:
+            continue
+    return False
+
+
 def _is_company_page_signal(lead: Dict) -> bool:
     linkedin_url = str(lead.get("linkedin_url") or "").lower()
     title = str(lead.get("title") or "").lower()
@@ -406,8 +465,12 @@ def _route_linkedin_signal(lead: Dict, icp_inputs: Dict) -> Dict[str, Any]:
         return {"route": DROP_SIGNAL, "reason": "company_page_or_brand_post_not_person", "semantic_fit": semantic}
     if _is_student_or_jobseeker_signal(lead):
         return {"route": DROP_SIGNAL, "reason": "student_or_jobseeker_profile", "semantic_fit": semantic}
+    if _is_recruitment_or_job_posting(lead, icp_inputs):
+        return {"route": DROP_SIGNAL, "reason": "recruitment_job_posting_not_solution_buyer", "semantic_fit": semantic}
     if _is_vendor_or_promo_signal(lead):
         return {"route": DROP_SIGNAL, "reason": "vendor_or_promotional_signal", "semantic_fit": semantic}
+    if _is_stale_signal(lead.get("posted_at"), max_days=90):
+        return {"route": DROP_SIGNAL, "reason": "stale_signal_older_than_90_days", "semantic_fit": semantic}
 
     # Generic AI content is common on LinkedIn. Require domain/topic overlap
     # before spending Apollo credits.
@@ -422,6 +485,10 @@ def _route_linkedin_signal(lead: Dict, icp_inputs: Dict) -> Dict[str, Any]:
         return {"route": DROP_SIGNAL, "reason": "post_author_topic_fit_too_weak", "semantic_fit": semantic}
 
     if engagement == "commenter":
+        comment_text = str(lead.get("comment_text") or "").strip().lower()
+        is_passive = bool(re.match(r"^(totally\s+agree|agree|great\s+post|well\s+said|thanks\s+for\s+sharing|congrats|congratulations|insightful|spot\s+on|100%|true|kudos|nice)[\.!\s]*$", comment_text))
+        if is_passive:
+            return {"route": DROP_SIGNAL, "reason": "passive_agreement_comment_no_intent", "semantic_fit": semantic}
         if score >= P3_COMMENT_DIRECT_INTENT_THRESHOLD and explicit_buyer:
             if lead.get("title") and not _is_buyer_level_title(lead.get("title")):
                 return {"route": ACCOUNT_LEVEL_INTENT, "reason": "high_intent_low_level_commenter_account_route", "semantic_fit": semantic}
