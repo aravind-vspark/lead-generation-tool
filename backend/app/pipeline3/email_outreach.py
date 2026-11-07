@@ -524,8 +524,8 @@ def draft_emails(
     file_id = job_id or f"drafts_{timestamp}"
     drafts_path = DRAFTS_DIR / f"{file_id}.json"
 
-    print(f"\n📝 Generating email drafts for {len(leads)} leads"
-          f" ({pipeline_source or 'unknown pipeline'})...\n")
+    logger.info(f"Generating email drafts for {len(leads)} leads"
+                f" ({pipeline_source or 'unknown pipeline'})...")
 
     for idx, raw_lead in enumerate(leads, 1):
         # Normalize to a common shape regardless of pipeline
@@ -601,7 +601,7 @@ def draft_emails(
         )
         drafts.append(draft.to_dict())
         result.drafted += 1
-        print(f"   ✅ {idx}/{len(leads)} — Draft for {name} <{to_email}>")
+        logger.info(f"   {idx}/{len(leads)} - Draft for {name} <{to_email}>")
 
         # Small delay if using LLM rate limits
         if idx < len(leads):
@@ -612,7 +612,7 @@ def draft_emails(
         json.dump(drafts, f, indent=2, ensure_ascii=False)
 
     result.drafts_file = str(drafts_path)
-    print(f"\n📁 Drafts saved to: {drafts_path}")
+    logger.info(f"Drafts saved to: {drafts_path}")
     return result.summary_dict()
 
 
