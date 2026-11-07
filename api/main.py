@@ -536,7 +536,8 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
 
 # ==================== API ENDPOINTS ====================
 
-@app.get("/")
+@app.get("/api")
+@app.get("/api/health")
 async def root():
     """API health check"""
     return {
@@ -4310,6 +4311,11 @@ SERVE_FRONTEND_LOCALLY = os.getenv("SERVE_FRONTEND", "true").lower() == "true"
 if SERVE_FRONTEND_LOCALLY:
     frontend_path = Path(__file__).parent.parent / "frontend"
     if frontend_path.exists():
+        index_file = frontend_path / "index.html"
+        if index_file.exists():
+            @app.get("/", include_in_schema=False)
+            async def serve_index():
+                return FileResponse(str(index_file))
         app.mount("/", StaticFiles(directory=str(frontend_path), html=True), name="frontend")
         logger.info("✅ Unified Fullstack Mode: Frontend mounted at / (serving index.html, styles.css, app.js)")
     else:
