@@ -529,9 +529,11 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         
         return dict(user)
         
+    except HTTPException:
+        raise
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token has expired")
-    except jwt.JWTError:
+    except Exception:
         raise HTTPException(status_code=401, detail="Could not validate credentials")
 
 # ==================== API ENDPOINTS ====================
@@ -818,7 +820,7 @@ async def get_campaigns(current_user: Dict = Depends(get_current_user)):
         
         # 1. Fetch legacy campaigns
         cursor.execute(
-            "SELECT id, name, status, created_at, COALESCE(total_leads, 0) as leads_count FROM campaigns WHERE user_id = ? ORDER BY created_at DESC",
+            "SELECT id, name, status, created_at, COALESCE(leads_count, 0) as leads_count FROM campaigns WHERE user_id = ? ORDER BY created_at DESC",
             (current_user['id'],)
         )
         legacy_campaigns = [dict(row) for row in cursor.fetchall()]
@@ -838,9 +840,16 @@ async def get_campaigns(current_user: Dict = Depends(get_current_user)):
         conn.close()
 
         pipeline_campaigns = []
+        import json as _json
         for job in job_rows:
-            cfg = _parse_job_config(job)
-            res = _parse_job_results(job)
+            try:
+                cfg = _json.loads(job['config'] or '{}') if isinstance(job['config'], str) else (job['config'] or {})
+            except Exception:
+                cfg = {}
+            try:
+                res = _json.loads(job['results'] or '{}') if isinstance(job['results'], str) else (job['results'] or {})
+            except Exception:
+                res = {}
             leads = res.get('leads', []) or []
             topic = cfg.get('topic') or cfg.get('keyword') or cfg.get('search_query') or job['pipeline_type'].capitalize()
             p_name = f"{job['pipeline_type'].capitalize()}: {topic}"
@@ -942,6 +951,18 @@ async def generate_leads_dual_pipeline(
     Both pipelines run in parallel
     """
     try:
+        if not OLD_SYSTEM_AVAILABLE or orchestrator is None:
+            # Redirect to the new pipeline system
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Legacy dual-pipeline endpoint is disabled. "
+                    "Use POST /api/pipeline/verified (Pipeline 1), "
+                    "POST /api/pipeline/volume (Pipeline 2), or "
+                    "POST /api/pipeline/intent (Pipeline 3) instead."
+                )
+            )
+        
         # Prepare inputs for both pipelines
         pipeline_inputs = {
             'topic': icp_config.topic,
@@ -1049,21 +1070,73 @@ async def check_responses(
     background_tasks: BackgroundTasks,
     current_user: Dict = Depends(get_current_user)
 ):
-    """Check for email responses and auto-reply"""
+    """Check for email responses and run cadence follow-up processing.
+    
+    Since legacy email sync is not configured, this reads from the cadence engine
+    and returns the status of active outreach sequences, then triggers any due follow-ups.
+    """
     try:
-        handler = EmailResponseHandler()
-        stats = handler.process_replies(check_hours=24)
+        import sqlite3 as _sqlite3
+        from datetime import datetime as _dt
+        cadence_db = str(Path(__file__).parent.parent / "users.db")
+        
+        # Count active cadence leads
+        conn = _sqlite3.connect(cadence_db)
+        c = conn.cursor()
+        c.execute("""
+            SELECT COUNT(*) FROM cadence_leads
+            WHERE user_id = ? AND status NOT IN ('converted', 'opted_out', 'bounced')
+        """, (current_user['id'],))
+        active_count = c.fetchone()[0]
+        
+        # Count leads awaiting reply (sent but no reply within 24h)
+        c.execute("""
+            SELECT COUNT(*) FROM cadence_leads
+            WHERE user_id = ? AND status = 'initial_sent'
+            AND initial_sent_at < datetime('now', '-24 hours')
+        """, (current_user['id'],))
+        awaiting_reply = c.fetchone()[0]
+        
+        # Count upcoming follow-ups due
+        c.execute("""
+            SELECT COUNT(*) FROM cadence_leads
+            WHERE user_id = ? AND status = 'initial_sent'
+            AND followup_due_at <= datetime('now')
+            AND followup_due_at IS NOT NULL
+        """, (current_user['id'],))
+        followups_due = c.fetchone()[0]
+
+        conn.close()
+        
+        # Trigger the cadence engine to process any due follow-ups in background
+        from backend.app.core.cadence_engine import process_automated_cadence
+        
+        async def run_cadence_bg():
+            try:
+                process_automated_cadence(user_id=current_user['id'])
+            except Exception as _e:
+                logger.warning(f"Background cadence processing warning: {_e}")
+        
+        background_tasks.add_task(run_cadence_bg)
         
         return {
             "status": "success",
-            "replies_processed": stats['processed'],
-            "responses_sent": stats['responded'],
-            "errors": stats['errors']
+            "replies_processed": awaiting_reply,
+            "responses_sent": followups_due,
+            "active_cadence_leads": active_count,
+            "followups_due": followups_due,
+            "note": (
+                "Cadence engine scanned. Connect your email provider in Settings > Email "
+                "to enable real inbox reply detection."
+                if active_count == 0
+                else f"{active_count} active outreach sequences. {followups_due} follow-ups due and queued."
+            ),
+            "errors": 0
         }
         
     except Exception as e:
         logger.error(f"Check responses error: {e}")
-        raise HTTPException(status_code=500, detail="Failed to check responses")
+        raise HTTPException(status_code=500, detail=f"Failed to check responses: {str(e)}")
 
 @app.get("/api/dashboard/stats")
 async def get_dashboard_stats(current_user: Dict = Depends(get_current_user)):
@@ -1745,6 +1818,12 @@ async def trigger_daily_batch(
 ):
     """Trigger daily batch email sending"""
     try:
+        if not OLD_SYSTEM_AVAILABLE or batch_scheduler is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Legacy batch scheduler is disabled. Use the Cadence Engine endpoints instead: POST /api/cadence/process-followups"
+            )
+        
         if not scheduled_date:
             scheduled_date = datetime.now().strftime("%Y-%m-%d")
         

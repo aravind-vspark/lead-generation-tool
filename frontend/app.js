@@ -939,22 +939,36 @@ function viewEmailPreview(leadId) {
 
 async function checkResponses() {
     showLoading();
-    showToast('Checking for email responses...', 'info');
+    showToast('Scanning cadence sequences & email responses...', 'info');
     
     try {
         const response = await apiRequest('/responses/check', {
             method: 'POST'
         });
         
-        showToast(
-            `Processed ${response.replies_processed} replies, sent ${response.responses_sent} auto-responses`, 
-            'success'
-        );
+        const activeCadence = response.active_cadence_leads || 0;
+        const followupsDue = response.followups_due || 0;
+        const awaiting = response.replies_processed || 0;
+        
+        let msg = '';
+        if (activeCadence === 0) {
+            msg = 'No active outreach sequences yet. Generate leads and launch cadence first.';
+            showToast(msg, 'info');
+        } else {
+            msg = `${activeCadence} active sequences | ${awaiting} awaiting reply | ${followupsDue} follow-ups queued`;
+            showToast(msg, 'success');
+        }
+        
+        if (response.note) {
+            console.log('Cadence note:', response.note);
+        }
         
         // Refresh dashboard
         loadDashboardStats();
     } catch (error) {
-        showToast('Failed to check responses', 'error');
+        const errMsg = error.message || 'Unknown error';
+        showToast('Response check failed: ' + errMsg, 'error');
+        console.error('checkResponses error:', error);
     } finally {
         hideLoading();
     }
