@@ -183,8 +183,13 @@ def analyze_lead(
     reasons = _build_reasons(features, score_parts, tier, buying_stage)
     missing_fields = _missing_fields(features)
 
+    role_norm = str(features.get("title") or "").lower()
+    is_exec_role = any(t in role_norm for t in ["ceo", "founder", "president", "vp", "director", "head of", "c-level"])
+    temp = "hot" if (tier in {"hot", "high"} or revenue_score >= 70 or (revenue_score >= 60 and is_exec_role)) else ("warm" if (tier == "medium" or revenue_score >= 45) else "cold")
+
     annotated["revenue_score"] = revenue_score
     annotated["revenue_tier"] = tier
+    annotated["lead_temperature"] = temp
     annotated["buying_stage"] = buying_stage
     annotated["next_best_action"] = next_best_action
     annotated["revenue_signals"] = reasons[:6]
@@ -214,6 +219,7 @@ def summarize_revenue_intelligence(leads: List[Dict[str, Any]]) -> Dict[str, Any
     scores = [lead.get("revenue_score", 0) for lead in leads]
     with_email = sum(1 for lead in leads if _present(lead.get("email")))
     tier_counts = _count_by(leads, "revenue_tier")
+    temp_counts = _count_by(leads, "lead_temperature")
     action_counts = _count_by(leads, "next_best_action")
     stage_counts = _count_by(leads, "buying_stage")
 
@@ -223,6 +229,10 @@ def summarize_revenue_intelligence(leads: List[Dict[str, Any]]) -> Dict[str, Any
         "with_email": with_email,
         "email_coverage_pct": round(with_email / len(leads) * 100, 1) if leads else 0,
         "hot_or_high": tier_counts.get("hot", 0) + tier_counts.get("high", 0),
+        "hot_leads_count": temp_counts.get("hot", 0),
+        "warm_leads_count": temp_counts.get("warm", 0),
+        "cold_leads_count": temp_counts.get("cold", 0),
+        "temperature_breakdown": temp_counts,
         "tier_breakdown": tier_counts,
         "buying_stage_breakdown": stage_counts,
         "next_best_action_breakdown": action_counts,

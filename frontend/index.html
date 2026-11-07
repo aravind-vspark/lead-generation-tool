@@ -707,11 +707,31 @@
                     </div>
                 </div>
 
+                <!-- Automated 3-Stage Sales Cadence Banner -->
+                <div class="cadence-control-banner">
+                    <div class="cadence-info">
+                        <i class="fas fa-bolt"></i>
+                        <div>
+                            <h4>Automated 3-Stage Sales Cadence</h4>
+                            <p>Step 1 Initial Touch &rarr; Step 2 Follow-Up (24-48h if no reply) &rarr; Step 3 AI Voice Call Escalation &rarr; Meeting Booked</p>
+                        </div>
+                    </div>
+                    <button onclick="triggerCadenceCheckNow()" class="btn btn-secondary btn-sm" id="btnRunCadenceCheck" style="padding: 6px 14px; font-size: 12px; font-weight: 600;">
+                        <i class="fas fa-sync-alt"></i> Run 24-48h Cadence Check
+                    </button>
+                </div>
+
                 <div class="results-table-filter-bar">
                     <div class="search-wrapper">
                         <i class="fas fa-search"></i>
                         <input type="text" id="leadTableSearch" placeholder="Search leads by name, title, company, or email..." oninput="filterLeadResultsTable()">
                     </div>
+                    <select id="leadTableTempFilter" onchange="filterLeadResultsTable()">
+                        <option value="all">All Temperatures</option>
+                        <option value="hot">🔥 Hot Leads</option>
+                        <option value="warm">☀️ Warm Leads</option>
+                        <option value="cold">❄️ Cold Leads</option>
+                    </select>
                     <select id="leadTableRoleFilter" onchange="filterLeadResultsTable()">
                         <option value="all">All Committee Roles</option>
                         <option value="economic_buyer">👑 Economic Buyer</option>
@@ -1198,5 +1218,76 @@
     </div>
 
     <script src="app.js?v=20260702-subscription-server-state"></script>
+
+    <!-- Interactive Lead Outreach & Cadence Modal -->
+    <div id="leadOutreachModal" class="outreach-modal-overlay" style="display: none;">
+        <div class="outreach-modal-box">
+            <div class="outreach-modal-header">
+                <h3><i class="fas fa-paper-plane" style="color: #52b788;"></i> Personalized Lead Outreach & Cadence</h3>
+                <button type="button" class="close-btn" onclick="closeLeadOutreachModal()" style="background:none; border:none; color:var(--text-muted); font-size:20px; cursor:pointer;">&times;</button>
+            </div>
+            <div class="outreach-modal-body">
+                <div class="outreach-prospect-card">
+                    <div>
+                        <strong id="modalLeadName" style="font-size: 15px; color: var(--text-primary);">Prospect Name</strong>
+                        <div id="modalLeadMeta" style="color: var(--text-secondary); font-size: 12px; margin-top: 2px;">Title @ Company</div>
+                    </div>
+                    <div style="display: flex; gap: 6px; align-items: center;">
+                        <span id="modalLeadTemp" class="temp-badge temp-hot">🔥 Hot</span>
+                        <span id="modalLeadRole" class="committee-badge committee-economic">👑 Economic Buyer</span>
+                    </div>
+                </div>
+
+                <div class="outreach-step-chain">
+                    <div class="step-node" style="color: #52b788;"><i class="fas fa-envelope"></i> 1. Initial Email</div>
+                    <span>&rarr;</span>
+                    <div class="step-node"><i class="fas fa-clock"></i> 2. Auto Follow-up (24-48h)</div>
+                    <span>&rarr;</span>
+                    <div class="step-node"><i class="fas fa-phone-alt"></i> 3. AI Voice Call Escalation</div>
+                    <span>&rarr;</span>
+                    <div class="step-node" style="color: #f59e0b;"><i class="fas fa-calendar-check"></i> 4. Meeting Booked</div>
+                </div>
+
+                <div class="outreach-form-group">
+                    <label for="modalPitchType"><i class="fas fa-bullseye"></i> Outreach Angle / Strategy</label>
+                    <select id="modalPitchType" onchange="changeOutreachPitchType()">
+                        <option value="auto">🎯 Role-Aligned Auto Strategy (Recommended)</option>
+                        <option value="economic_buyer">👑 Executive ROI & Bottom-Line Focus (Economic Buyer)</option>
+                        <option value="operational_evaluator">⚙️ Operational Throughput & Workflow Bottlenecks (Lead)</option>
+                        <option value="technical_evaluator">💻 Architecture, Data & Stack Integration (Technical)</option>
+                        <option value="follow_up">⏳ 24-48h Quick Bump / Follow-Up</option>
+                    </select>
+                </div>
+
+                <div class="outreach-form-group">
+                    <label for="modalEmailSubject"><i class="fas fa-heading"></i> Subject Line</label>
+                    <input type="text" id="modalEmailSubject" placeholder="Enter personalized subject...">
+                </div>
+
+                <div class="outreach-form-group">
+                    <label for="modalEmailBody"><i class="fas fa-align-left"></i> Email Body</label>
+                    <textarea id="modalEmailBody" rows="7" placeholder="Composing personalized outreach..."></textarea>
+                </div>
+
+                <div class="outreach-cadence-toggles">
+                    <label>
+                        <input type="checkbox" id="modalEnableFollowup" checked>
+                        <span>Automate Follow-Up email in 24-48 hours if no reply</span>
+                    </label>
+                    <label>
+                        <input type="checkbox" id="modalEnableVoice" checked>
+                        <span>Escalate to AI Voice Agent call if still no reply</span>
+                    </label>
+                </div>
+            </div>
+            <div class="outreach-modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="closeLeadOutreachModal()">Cancel</button>
+                <button type="button" class="btn btn-primary" id="btnSendLeadCadence" onclick="sendLeadCadenceNow()">
+                    <i class="fas fa-rocket"></i> Send & Launch Cadence
+                </button>
+            </div>
+        </div>
+    </div>
+
 </body>
 </html>

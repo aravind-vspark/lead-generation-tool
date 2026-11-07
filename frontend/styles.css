@@ -2011,3 +2011,238 @@ body {
     width: 100%;
     padding-left: 34px;
 }
+
+/* ==================== LEAD TEMPERATURE & SALES CADENCE STYLES ==================== */
+
+.temp-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 9999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+.temp-hot {
+    background: rgba(239, 68, 68, 0.15);
+    color: #ef4444;
+    border: 1px solid rgba(239, 68, 68, 0.4);
+    box-shadow: 0 0 10px rgba(239, 68, 68, 0.2);
+}
+
+.temp-warm {
+    background: rgba(245, 158, 11, 0.15);
+    color: #f59e0b;
+    border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.temp-cold {
+    background: rgba(59, 130, 246, 0.15);
+    color: #3b82f6;
+    border: 1px solid rgba(59, 130, 246, 0.4);
+}
+
+.btn-cadence {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #2d6a4f 0%, #1b4332 100%);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid #52b788;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-decoration: none;
+    margin-top: 4px;
+}
+
+.btn-cadence:hover {
+    background: linear-gradient(135deg, #40916c 0%, #2d6a4f 100%);
+    box-shadow: 0 2px 8px rgba(82, 183, 136, 0.35);
+    transform: translateY(-1px);
+}
+
+.cadence-control-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: linear-gradient(135deg, rgba(45, 106, 79, 0.12) 0%, rgba(27, 67, 50, 0.15) 100%);
+    border: 1px solid rgba(82, 183, 136, 0.3);
+    border-radius: 10px;
+    padding: 12px 18px;
+    margin: 16px 0;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.cadence-control-banner .cadence-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.cadence-control-banner .cadence-info i {
+    font-size: 24px;
+    color: #52b788;
+}
+
+.cadence-control-banner .cadence-info h4 {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-primary);
+}
+
+.cadence-control-banner .cadence-info p {
+    margin: 2px 0 0 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+/* Modal styling for Outreach & Cadence */
+.outreach-modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.75);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 20px;
+}
+
+.outreach-modal-box {
+    background: var(--bg-card, #1a1a2e);
+    border: 1px solid var(--border-color, #333);
+    border-radius: 14px;
+    width: 100%;
+    max-width: 680px;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+}
+
+.outreach-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 22px;
+    border-bottom: 1px solid var(--border-color, #333);
+}
+
+.outreach-modal-header h3 {
+    margin: 0;
+    font-size: 17px;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.outreach-modal-body {
+    padding: 20px 22px;
+}
+
+.outreach-prospect-card {
+    background: var(--bg-darker, #111122);
+    border: 1px solid var(--border-color, #222);
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.outreach-step-chain {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+    background: rgba(255, 255, 255, 0.03);
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+
+.outreach-step-chain .step-node {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 600;
+}
+
+.outreach-form-group {
+    margin-bottom: 14px;
+}
+
+.outreach-form-group label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+}
+
+.outreach-form-group input,
+.outreach-form-group select,
+.outreach-form-group textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color, #333);
+    background: var(--bg-darker, #111122);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+}
+
+.outreach-form-group textarea {
+    resize: vertical;
+    min-height: 140px;
+    line-height: 1.5;
+}
+
+.outreach-cadence-toggles {
+    display: flex;
+    gap: 16px;
+    margin: 16px 0;
+    padding: 10px 14px;
+    background: rgba(82, 183, 136, 0.08);
+    border: 1px dashed rgba(82, 183, 136, 0.3);
+    border-radius: 8px;
+    flex-wrap: wrap;
+}
+
+.outreach-cadence-toggles label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-primary);
+    cursor: pointer;
+    font-weight: 500;
+}
+
+.outreach-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 14px 22px;
+    border-top: 1px solid var(--border-color, #333);
+}

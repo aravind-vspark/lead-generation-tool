@@ -1670,8 +1670,9 @@ async function loadPipelineResults(jobId) {
 }
 
 
-// Render Lead Rows with Enterprise Deliverability Shield, Committee Badges, and Pitch Angles
+// Render Lead Rows with Enterprise Deliverability Shield, Committee Badges, Pitch Angles, and Temperature
 function renderLeadsRows(leadsToRender) {
+    window.currentRenderedLeads = leadsToRender;
     const tbody = document.getElementById('resultsTableBody');
     if (!tbody) return;
     tbody.innerHTML = '';
@@ -1782,13 +1783,27 @@ function renderLeadsRows(leadsToRender) {
                     : '<span style="color:var(--text-muted);">N/A</span>'}
             </td>
             <td class="score-column">
-                <span class="score-badge ${getScoreClass(rawScore)}">${displayScore}</span>
-                <span class="tier-mini tier-${tier}">${escapeHtml(tier)}</span>
+                <div style="display:flex; flex-direction:column; gap:4px; align-items:center;">
+                    <span class="score-badge ${getScoreClass(rawScore)}">${displayScore}</span>
+                    ${(() => {
+                        const temp = String(lead.lead_temperature || (rawScore >= 70 ? 'hot' : (rawScore >= 45 ? 'warm' : 'cold'))).toLowerCase();
+                        if (temp === 'hot' || temp === 'high' || rawScore >= 70) {
+                            return '<span class="temp-badge temp-hot"><i class="fas fa-fire"></i> Hot</span>';
+                        } else if (temp === 'warm' || temp === 'medium' || rawScore >= 45) {
+                            return '<span class="temp-badge temp-warm"><i class="fas fa-sun"></i> Warm</span>';
+                        } else {
+                            return '<span class="temp-badge temp-cold"><i class="fas fa-snowflake"></i> Cold</span>';
+                        }
+                    })()}
+                </div>
             </td>
             <td>
                 <div style="font-weight:600;">${escapeHtml(action)}</div>
                 ${signalNote ? `<div style="margin-top:4px;color:var(--text-muted);font-size:12px;">${escapeHtml(signalNote)}</div>` : ''}
                 ${committeeContextHtml}
+                ${lead.email && lead.email !== 'N/A' 
+                    ? `<button type="button" class="btn-cadence" onclick="openLeadOutreachModal(${index})" title="Generate role-based draft and start 24-48h automated cadence"><i class="fas fa-paper-plane"></i> Outreach & Cadence</button>` 
+                    : ''}
             </td>
         `;
         tbody.appendChild(row);
@@ -1803,8 +1818,10 @@ function filterLeadResultsTable() {
     const search = (document.getElementById('leadTableSearch')?.value || '').toLowerCase().trim();
     const roleFilter = document.getElementById('leadTableRoleFilter')?.value || 'all';
     const delivFilter = document.getElementById('leadTableDeliverabilityFilter')?.value || 'all';
+    const tempFilter = document.getElementById('leadTableTempFilter')?.value || 'all';
 
     const filtered = allLeads.filter(lead => {
+        const rawScore = lead.revenue_score || lead.confidence_score || lead.intent_score || 0;
         if (search) {
             const text = `${lead.name || ''} ${lead.title || ''} ${lead.company || ''} ${lead.email || ''}`.toLowerCase();
             if (!text.includes(search)) return false;
@@ -1817,6 +1834,12 @@ function filterLeadResultsTable() {
             const tier = String(lead.deliverability_tier || '').toLowerCase();
             if (!tier.includes(delivFilter)) return false;
         }
+        if (tempFilter !== 'all') {
+            const leadTemp = String(lead.lead_temperature || (rawScore >= 70 ? 'hot' : (rawScore >= 45 ? 'warm' : 'cold'))).toLowerCase();
+            if (tempFilter === 'hot' && !['hot', 'high'].includes(leadTemp) && rawScore < 70) return false;
+            if (tempFilter === 'warm' && !['warm', 'medium'].includes(leadTemp) && (rawScore < 45 || rawScore >= 70)) return false;
+            if (tempFilter === 'cold' && !['cold', 'low'].includes(leadTemp) && rawScore >= 45) return false;
+        }
         return true;
     });
 
@@ -1827,10 +1850,149 @@ function resetLeadTableFilters() {
     const searchInput = document.getElementById('leadTableSearch');
     const roleSelect = document.getElementById('leadTableRoleFilter');
     const delivSelect = document.getElementById('leadTableDeliverabilityFilter');
+    const tempSelect = document.getElementById('leadTableTempFilter');
     if (searchInput) searchInput.value = '';
     if (roleSelect) roleSelect.value = 'all';
     if (delivSelect) delivSelect.value = 'all';
+    if (tempSelect) tempSelect.value = 'all';
     renderLeadsRows(window.currentPipelineLeads || []);
+}
+
+// ── Interactive Lead Outreach & Cadence Modal ──────────────────────────────
+let currentOutreachLead = null;
+
+async function openLeadOutreachModal(leadIndex) {
+    const leads = window.currentRenderedLeads || window.currentPipelineLeads || [];
+    const lead = leads[leadIndex];
+    if (!lead) return;
+    currentOutreachLead = lead;
+    
+    document.getElementById('modalLeadName').textContent = lead.name || 'Prospect';
+    document.getElementById('modalLeadMeta').textContent = `${lead.title || 'Decision Maker'} @ ${lead.company || 'Company'}`;
+    
+    const rawScore = lead.revenue_score || lead.confidence_score || lead.intent_score || 0;
+    const temp = String(lead.lead_temperature || (rawScore >= 70 ? 'hot' : (rawScore >= 45 ? 'warm' : 'cold'))).toLowerCase();
+    const tempEl = document.getElementById('modalLeadTemp');
+    if (tempEl) {
+        const isHot = temp === 'hot' || temp === 'high' || rawScore >= 70;
+        const isWarm = temp === 'warm' || temp === 'medium' || (rawScore >= 45 && rawScore < 70);
+        tempEl.className = `temp-badge temp-${isHot ? 'hot' : (isWarm ? 'warm' : 'cold')}`;
+        tempEl.innerHTML = isHot ? '<i class="fas fa-fire"></i> Hot' : (isWarm ? '<i class="fas fa-sun"></i> Warm' : '<i class="fas fa-snowflake"></i> Cold');
+    }
+    
+    const role = lead.buying_committee_role || 'operational_evaluator';
+    const roleEl = document.getElementById('modalLeadRole');
+    if (roleEl) {
+        if (role === 'economic_buyer') {
+            roleEl.className = 'committee-badge committee-economic';
+            roleEl.innerHTML = '<i class="fas fa-crown"></i> Economic Buyer';
+        } else if (role === 'technical_evaluator') {
+            roleEl.className = 'committee-badge committee-technical';
+            roleEl.innerHTML = '<i class="fas fa-code"></i> Technical Evaluator';
+        } else {
+            roleEl.className = 'committee-badge committee-operational';
+            roleEl.innerHTML = '<i class="fas fa-cogs"></i> Operational Lead';
+        }
+    }
+    
+    document.getElementById('modalPitchType').value = 'auto';
+    document.getElementById('modalEmailSubject').value = 'Generating personalized outreach draft...';
+    document.getElementById('modalEmailBody').value = 'Composing role-aligned outreach for ' + (lead.name || 'prospect') + '...';
+    document.getElementById('leadOutreachModal').style.display = 'flex';
+    
+    await fetchCadenceDraft('auto');
+}
+
+async function changeOutreachPitchType() {
+    const pitchType = document.getElementById('modalPitchType')?.value || 'auto';
+    await fetchCadenceDraft(pitchType);
+}
+
+async function fetchCadenceDraft(pitchType) {
+    if (!currentOutreachLead) return;
+    try {
+        const response = await apiRequest('/cadence/draft-single', {
+            method: 'POST',
+            body: JSON.stringify({
+                lead: currentOutreachLead,
+                pitch_type: pitchType
+            })
+        });
+        if (response?.draft) {
+            document.getElementById('modalEmailSubject').value = response.draft.subject || '';
+            document.getElementById('modalEmailBody').value = response.draft.body || '';
+        }
+    } catch (err) {
+        console.error('Draft generation error:', err);
+        showToast('Draft generation: ' + err.message, 'warning');
+    }
+}
+
+function closeLeadOutreachModal() {
+    document.getElementById('leadOutreachModal').style.display = 'none';
+    currentOutreachLead = null;
+}
+
+async function sendLeadCadenceNow() {
+    if (!currentOutreachLead) return;
+    const subject = document.getElementById('modalEmailSubject')?.value?.trim();
+    const body = document.getElementById('modalEmailBody')?.value?.trim();
+    const enableFollowup = document.getElementById('modalEnableFollowup')?.checked;
+    const enableVoice = document.getElementById('modalEnableVoice')?.checked;
+    
+    if (!subject || !body) {
+        showToast('Please provide a subject and body before sending.', 'warning');
+        return;
+    }
+    
+    const sendBtn = document.getElementById('btnSendLeadCadence');
+    if (sendBtn) {
+        sendBtn.disabled = true;
+        sendBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Dispatching...';
+    }
+    
+    try {
+        const response = await apiRequest('/cadence/send-and-enroll', {
+            method: 'POST',
+            body: JSON.stringify({
+                lead: currentOutreachLead,
+                subject: subject,
+                body: body,
+                enable_followup: enableFollowup,
+                enable_voice: enableVoice,
+                followup_delay_hours: 36
+            })
+        });
+        
+        showToast(`Email dispatched to ${currentOutreachLead.email}! Enrolled in automated follow-up cadence.`, 'success');
+        closeLeadOutreachModal();
+    } catch (err) {
+        showToast('Failed to send outreach: ' + err.message, 'error');
+    } finally {
+        if (sendBtn) {
+            sendBtn.disabled = false;
+            sendBtn.innerHTML = '<i class="fas fa-rocket"></i> Send & Launch Cadence';
+        }
+    }
+}
+
+async function triggerCadenceCheckNow() {
+    const btn = document.getElementById('btnRunCadenceCheck');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Checking Cadences...';
+    }
+    try {
+        const res = await apiRequest('/cadence/process-followups', { method: 'POST' });
+        showToast(`Cadence Check: ${res.followups_sent || 0} follow-up emails sent, ${res.voice_calls_queued || 0} voice calls queued!`, 'success');
+    } catch (err) {
+        showToast('Cadence check error: ' + err.message, 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-sync-alt"></i> Run 24-48h Cadence Check';
+        }
+    }
 }
 
 
