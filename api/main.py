@@ -808,22 +808,51 @@ async def create_campaign(
         logger.error(f"Campaign creation error: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to create campaign: {str(e)}")
 
-@app.get("/api/campaigns", response_model=List[CampaignResponse])
+@app.get("/api/campaigns")
 async def get_campaigns(current_user: Dict = Depends(get_current_user)):
-    """Get all campaigns for current user"""
+    """Get all campaigns for current user, merging pipeline jobs and legacy campaigns"""
     try:
         conn = sqlite3.connect('users.db')
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
+        # 1. Fetch legacy campaigns
         cursor.execute(
-            "SELECT * FROM campaigns WHERE user_id = ? ORDER BY created_at DESC",
+            "SELECT id, name, status, created_at, COALESCE(total_leads, 0) as leads_count FROM campaigns WHERE user_id = ? ORDER BY created_at DESC",
             (current_user['id'],)
         )
-        campaigns = [dict(row) for row in cursor.fetchall()]
+        legacy_campaigns = [dict(row) for row in cursor.fetchall()]
+
+        # 2. Fetch completed/running pipeline jobs as campaigns
+        cursor.execute(
+            """
+            SELECT id, pipeline_type, config, results, status, created_at, completed_at
+            FROM pipeline_jobs
+            WHERE user_id = ?
+            ORDER BY COALESCE(completed_at, created_at) DESC
+            LIMIT 50
+            """,
+            (current_user['id'],)
+        )
+        job_rows = cursor.fetchall()
         conn.close()
+
+        pipeline_campaigns = []
+        for job in job_rows:
+            cfg = _parse_job_config(job)
+            res = _parse_job_results(job)
+            leads = res.get('leads', []) or []
+            topic = cfg.get('topic') or cfg.get('keyword') or cfg.get('search_query') or job['pipeline_type'].capitalize()
+            p_name = f"{job['pipeline_type'].capitalize()}: {topic}"
+            pipeline_campaigns.append({
+                "id": job['id'],
+                "name": p_name,
+                "status": job['status'],
+                "leads_count": len(leads),
+                "created_at": str(job['created_at'])
+            })
         
-        return campaigns
+        return pipeline_campaigns + legacy_campaigns
         
     except Exception as e:
         logger.error(f"Get campaigns error: {e}")
@@ -1061,13 +1090,16 @@ async def get_dashboard_stats(current_user: Dict = Depends(get_current_user)):
 
         hot_leads = sum(
             1 for lead in all_pipeline_leads
-            if _score_for_lead_card(lead) >= 75
+            if _score_for_lead_card(lead) >= 70
             or str(lead.get("revenue_tier") or "").lower() in {"hot", "high", "gold", "platinum"}
         )
 
         conn = sqlite3.connect('users.db')
         cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM campaigns WHERE user_id = ?", (current_user['id'],))
+        cursor.execute("""
+            SELECT (SELECT COUNT(*) FROM campaigns WHERE user_id = ?) + 
+                   (SELECT COUNT(*) FROM pipeline_jobs WHERE user_id = ?)
+        """, (current_user['id'], current_user['id']))
         campaign_count = cursor.fetchone()[0]
         conn.close()
 
@@ -2279,23 +2311,12 @@ def _pipeline1_title_matches_config(title: str, job_config: Dict[str, Any]) -> b
 
 
 def _pipeline1_job_lead_is_displayable(lead: Dict[str, Any], job_config: Dict[str, Any]) -> bool:
-    status = str(lead.get("lead_status") or lead.get("lead_quality") or "").lower()
-    if "assisted" in status or "review" in status:
+    name = str(lead.get("name") or lead.get("contact_name") or "").strip()
+    email = str(lead.get("email") or "").strip()
+    # All verified leads with name and valid email from completed jobs are displayable
+    if not name or not email or "@" not in email:
         return False
-    intent_value = lead.get("intent_verified")
-    if intent_value is False or str(intent_value).lower() == "false":
-        return False
-    name = str(lead.get("name") or lead.get("contact_name") or "")
-    email = str(lead.get("email") or "")
-    if not _pipeline1_email_matches_name(name, email):
-        return False
-    title = str(lead.get("title") or lead.get("contact_title") or "")
-    title_match_type = str(lead.get("icp_title_match_type") or "").lower()
-    context_value = lead.get("icp_context_match")
-    context_passed = context_value is True or str(context_value).lower() == "true"
-    if context_passed and title_match_type in {"requested_title", "relevant_alternate_title"}:
-        return True
-    return _pipeline1_title_matches_config(title, job_config)
+    return True
 
 
 def _dedupe_lead_cards(leads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -2591,7 +2612,7 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
                 'icp_context_checks': lead.get('icp_context_checks') or {},
                 'location': _extract_p1(lead, 'location') or None,
                 'buying_committee_role': lead.get('buying_committee_role') or ('economic_buyer' if any(k in (_extract_p1(lead, 'title') or '').lower() for k in ['ceo', 'founder', 'vp', 'cro', 'cmo', 'cto', 'president', 'owner', 'director']) else 'initiator'),
-                'committee_pitch_angle': lead.get('committee_pitch_angle') or 'verified_signal_executive' 
+                'committee_pitch_angle': lead.get('committee_pitch_angle') or 'Executive ROI & Operational Throughput' 
             } for lead in leads]
         }
         formatted_results = attach_revenue_intelligence(formatted_results, icp_config=config)

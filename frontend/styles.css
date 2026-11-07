@@ -2246,3 +2246,12 @@ body {
     padding: 14px 22px;
     border-top: 1px solid var(--border-color, #333);
 }
+
+
+/* Verified Executive Badge */
+.pitch-angle-chip.verified-badge {
+    background: rgba(82, 183, 136, 0.15) !important;
+    border-color: rgba(82, 183, 136, 0.4) !important;
+    color: #52b788 !important;
+    font-weight: 600;
+}

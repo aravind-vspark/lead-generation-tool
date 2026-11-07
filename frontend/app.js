@@ -1649,6 +1649,11 @@ async function loadPipelineResults(jobId) {
         
         renderLeadsRows(leads);
         
+        // Auto-refresh Dashboard stats in background
+        if (typeof loadDashboardStats === 'function') {
+            loadDashboardStats();
+        }
+        
         // Scroll to results
         document.getElementById('pipelineResultsSection').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         
@@ -1754,10 +1759,20 @@ function renderLeadsRows(leadsToRender) {
             committeeBadge = '<span class="committee-badge committee-initiator"><i class="fas fa-user-tag"></i> Initiator</span>';
         }
         
-        // Persona Pitch Angle Chip
-        const pitchAngle = lead.persona_pitch_angle || lead.committee_pitch_angle || '';
-        const pitchAngleHtml = pitchAngle
-            ? `<div class="pitch-angle-chip" title="AI Pitch Angle: ${escapeAttr(pitchAngle)}"><i class="fas fa-bullseye"></i> ${escapeHtml(pitchAngle.length > 55 ? pitchAngle.substring(0, 55) + '...' : pitchAngle)}</div>`
+        // Persona Pitch Angle Chip - format cleanly, never display raw snake_case or debug slugs
+        const pitchAngleRaw = lead.persona_pitch_angle || lead.committee_pitch_angle || '';
+        let pitchAngleText = pitchAngleRaw;
+        let isVerifiedBadge = false;
+
+        if (pitchAngleRaw.toLowerCase().includes('verified_signal') || pitchAngleRaw.toLowerCase().includes('verified_executive')) {
+            pitchAngleText = 'Verified Executive';
+            isVerifiedBadge = true;
+        } else if (pitchAngleRaw.includes('_')) {
+            pitchAngleText = pitchAngleRaw.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        }
+
+        const pitchAngleHtml = pitchAngleText
+            ? `<div class="pitch-angle-chip ${isVerifiedBadge ? 'verified-badge' : ''}" title="${isVerifiedBadge ? 'Verified C-Level / VP Decision Maker' : escapeAttr(pitchAngleText)}"><i class="fas ${isVerifiedBadge ? 'fa-shield-alt' : 'fa-bullseye'}"></i> ${escapeHtml(pitchAngleText.length > 55 ? pitchAngleText.substring(0, 55) + '...' : pitchAngleText)}</div>`
             : '';
 
         const committeeContextHtml = lead.committee_context
