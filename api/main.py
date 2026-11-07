@@ -154,8 +154,7 @@ app = FastAPI(
     title="AI Automated Lead Generation API",
     description="AI-powered B2B lead generation and outreach automation",
     version="1.0.0",
-    json_encoders={datetime: lambda v: v.isoformat()},
-    lifespan=lifespan
+        lifespan=lifespan
 )
 
 # CORS configuration - Allow frontend to connect
