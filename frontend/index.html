@@ -428,6 +428,107 @@
                 <p>Choose your pipeline strategy</p>
             </div>
 
+            <!-- Hybrid ICP & Offering Synthesizer Card -->
+            <div class="hybrid-synthesizer-card">
+                <div class="hybrid-header">
+                    <div class="hybrid-header-title">
+                        <span class="hybrid-badge"><i class="fas fa-layer-group"></i> Hybrid Intelligence Engine</span>
+                        <h3>Adaptive ICP & Offering Synthesizer</h3>
+                        <p>Pre-product startup, custom engineering agency, dev squad, or live SaaS? Define your capability brief or enter your portfolio URL to auto-synthesize target buyers, pitch angles, and pre-configure pipelines.</p>
+                    </div>
+                </div>
+
+                <div class="hybrid-form-grid">
+                    <div class="form-group hybrid-span-full">
+                        <label for="hybridCapabilityBrief">
+                            <i class="fas fa-hammer"></i> Core Capability / What You Build Or Sell
+                            <span class="badge-hint">Solves pre-product & custom agreement blind spots</span>
+                        </label>
+                        <textarea id="hybridCapabilityBrief" rows="2" placeholder="e.g. We design and build custom warehouse automation, cold-chain IoT tracking, and logistics platforms on milestone agreements..."></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="hybridEngagementModel">
+                            <i class="fas fa-file-contract"></i> Commercial Engagement Model
+                        </label>
+                        <select id="hybridEngagementModel">
+                            <option value="custom_engineering" selected>Custom Engineering / Build-to-Order (Milestone Agreements)</option>
+                            <option value="staff_augmentation">Staff Augmentation / Dedicated Squads (Weekly/Monthly)</option>
+                            <option value="packaged_product">Packaged SaaS Product (Live Tool / Subscription)</option>
+                            <option value="consulting_advisory">Consulting & Architecture Advisory (Fixed Fee / Retainer)</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="hybridWebsiteUrl">
+                            <i class="fas fa-globe"></i> Website or Portfolio URL (Optional)
+                        </label>
+                        <input type="text" id="hybridWebsiteUrl" placeholder="https://yourcompany.com (extracts tech stack & domain signals)">
+                    </div>
+
+                    <div class="form-group hybrid-span-full">
+                        <label for="hybridLocations">
+                            <i class="fas fa-map-marked-alt"></i> Target Geographies / Locations
+                        </label>
+                        <input type="text" id="hybridLocations" placeholder="United States, North America, India, Europe">
+                    </div>
+                </div>
+
+                <div class="hybrid-action-row">
+                    <button type="button" id="btnRunHybridSynthesis" class="btn btn-primary" onclick="runHybridSynthesis()">
+                        <i class="fas fa-brain"></i> Synthesize Strategy & Auto-Fill Pipeline
+                    </button>
+                    <span id="hybridStatusMsg" class="hybrid-status-msg"></span>
+                </div>
+
+                <!-- Synthesized Result Preview Drawer -->
+                <div id="hybridResultDrawer" class="hybrid-result-drawer" style="display: none;">
+                    <div class="hybrid-result-header">
+                        <h4><i class="fas fa-check-circle text-success"></i> Strategy Synthesized Successfully</h4>
+                        <div class="hybrid-pill-badges">
+                            <span id="hybridBadgeModel" class="badge-pill">Custom Engineering</span>
+                            <span id="hybridBadgePipeline" class="badge-pill badge-primary">Recommended: Pipeline 1</span>
+                        </div>
+                    </div>
+
+                    <div class="hybrid-summary-grid">
+                        <div class="hybrid-info-box">
+                            <div class="info-label"><i class="fas fa-bullseye"></i> Synthesized Topic</div>
+                            <div id="hybridResTopic" class="info-value"></div>
+                        </div>
+                        <div class="hybrid-info-box">
+                            <div class="info-label"><i class="fas fa-industry"></i> Target Industries</div>
+                            <div id="hybridResIndustries" class="info-value"></div>
+                        </div>
+                        <div class="hybrid-info-box hybrid-span-full">
+                            <div class="info-label"><i class="fas fa-users-cog"></i> Buying Committee Alignment</div>
+                            <div class="committee-grid">
+                                <div><strong>Economic Buyer:</strong> <span id="hybridResEconBuyer"></span></div>
+                                <div><strong>Technical Evaluator:</strong> <span id="hybridResTechBuyer"></span></div>
+                                <div><strong>Operational Lead:</strong> <span id="hybridResOpsBuyer"></span></div>
+                            </div>
+                        </div>
+                        <div class="hybrid-info-box hybrid-span-full">
+                            <div class="info-label"><i class="fas fa-quote-left"></i> Adaptive Outreach Pitch</div>
+                            <div id="hybridResPitch" class="info-value-quote"></div>
+                        </div>
+                    </div>
+
+                    <div class="hybrid-apply-actions">
+                        <span class="apply-label">Quick Apply to Pipeline:</span>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="applyHybridToPipeline('verified')">
+                            <i class="fas fa-check"></i> Fill Pipeline 1 (Verified)
+                        </button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="applyHybridToPipeline('volume')">
+                            <i class="fas fa-layer-group"></i> Fill Pipeline 2 (Volume)
+                        </button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="applyHybridToPipeline('intent')">
+                            <i class="fas fa-lightbulb"></i> Fill Pipeline 3 (Intent)
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <!-- Pipeline Selection Tabs -->
             <div class="pipeline-selector-tabs">
                 <button class="pipeline-selector-tab active" data-pipeline="verified" onclick="switchPipelineTab('verified')">

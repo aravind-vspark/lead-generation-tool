@@ -1331,6 +1331,135 @@ let currentJobContext = null;
 let statusPollInterval = null;
 let currentAutonomousWorkflow = null;
 
+// ── Hybrid Offering & ICP Synthesizer ──────────────────────────────────────
+window.lastHybridSynthesis = null;
+window.currentEngagementModel = 'custom_engineering';
+
+async function runHybridSynthesis() {
+    const brief = document.getElementById('hybridCapabilityBrief')?.value?.trim();
+    const model = document.getElementById('hybridEngagementModel')?.value || 'custom_engineering';
+    const website = document.getElementById('hybridWebsiteUrl')?.value?.trim() || '';
+    const locations = document.getElementById('hybridLocations')?.value?.trim() || '';
+    const btn = document.getElementById('btnRunHybridSynthesis');
+    const statusMsg = document.getElementById('hybridStatusMsg');
+
+    if (!brief && !website) {
+        showToast('Please provide either what your team builds/sells or your website URL.', 'warning');
+        return;
+    }
+
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Synthesizing Adaptive Strategy...';
+    }
+    if (statusMsg) statusMsg.textContent = 'Analyzing capabilities & mapping buying committee...';
+
+    try {
+        const payload = {
+            capability_brief: brief,
+            engagement_model: model,
+            website_url: website,
+            target_locations: locations
+        };
+
+        const result = await apiRequest('/icp/hybrid-synthesize', {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        });
+
+        if (!result || result.status !== 'success') {
+            throw new Error(result?.message || 'Synthesis failed to generate configuration');
+        }
+
+        window.lastHybridSynthesis = result;
+        window.currentEngagementModel = result.engagement_model || model;
+
+        // Render in Result Drawer
+        const drawer = document.getElementById('hybridResultDrawer');
+        if (drawer) {
+            const badgeModel = document.getElementById('hybridBadgeModel');
+            if (badgeModel) badgeModel.textContent = result.engagement_model_label || model;
+            
+            const badgePipe = document.getElementById('hybridBadgePipeline');
+            if (badgePipe) {
+                const recPipe = (result.recommended_pipeline || 'pipeline1').toUpperCase();
+                badgePipe.textContent = `Recommended: ${recPipe}`;
+            }
+            
+            const resTopic = document.getElementById('hybridResTopic');
+            if (resTopic) resTopic.textContent = result.topic || 'Custom Engineering';
+            
+            const resInd = document.getElementById('hybridResIndustries');
+            if (resInd) resInd.textContent = result.target_industries || 'B2B Technology';
+            
+            const committee = result.buying_committee || {};
+            const resEcon = document.getElementById('hybridResEconBuyer');
+            if (resEcon) resEcon.textContent = committee.economic_buyer || 'VP / C-Level';
+            const resTech = document.getElementById('hybridResTechBuyer');
+            if (resTech) resTech.textContent = committee.technical_evaluator || 'CTO / Lead Architect';
+            const resOps = document.getElementById('hybridResOpsBuyer');
+            if (resOps) resOps.textContent = committee.operational_lead || 'Director of Operations';
+            
+            const resPitch = document.getElementById('hybridResPitch');
+            if (resPitch) resPitch.textContent = `"${result.pitch_angle || result.value_proposition || ''}"`;
+            
+            drawer.style.display = 'block';
+        }
+
+        // Auto-apply to the recommended pipeline tab
+        const tabKey = result.recommended_pipeline === 'pipeline2' ? 'volume' : (result.recommended_pipeline === 'pipeline3' ? 'intent' : 'verified');
+        applyHybridToPipeline(tabKey);
+
+        showToast(`Synthesized! Auto-configured for ${result.engagement_model_label || model}`, 'success');
+        if (statusMsg) statusMsg.textContent = 'Strategy ready & populated into pipeline form.';
+    } catch (err) {
+        console.error('Hybrid synthesis error:', err);
+        showToast('Synthesis error: ' + err.message, 'danger');
+        if (statusMsg) statusMsg.textContent = 'Synthesis error: ' + err.message;
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-brain"></i> Synthesize Strategy & Auto-Fill Pipeline';
+        }
+    }
+}
+
+function applyHybridToPipeline(pipelineType) {
+    switchPipelineTab(pipelineType);
+
+    const data = window.lastHybridSynthesis;
+    if (!data) return;
+
+    if (pipelineType === 'verified') {
+        const p1 = data.pipelines?.pipeline1 || {};
+        if (document.getElementById('p1Topic')) document.getElementById('p1Topic').value = p1.topic || data.topic || '';
+        if (document.getElementById('p1Domains')) document.getElementById('p1Domains').value = p1.domains || data.target_industries || '';
+        if (document.getElementById('p1Locations')) document.getElementById('p1Locations').value = p1.locations || data.target_locations || '';
+        if (document.getElementById('p1Titles')) document.getElementById('p1Titles').value = p1.titles || data.target_titles || '';
+        if (document.getElementById('p1NumCompanies')) document.getElementById('p1NumCompanies').value = p1.num_companies || 5;
+    } else if (pipelineType === 'volume') {
+        const p2 = data.pipelines?.pipeline2 || {};
+        if (document.getElementById('p2Topic')) document.getElementById('p2Topic').value = p2.topic || data.topic || '';
+        if (document.getElementById('p2Domains')) document.getElementById('p2Domains').value = p2.domains || data.target_industries || '';
+        if (document.getElementById('p2Locations')) document.getElementById('p2Locations').value = p2.locations || data.target_locations || '';
+        if (document.getElementById('p2Titles')) document.getElementById('p2Titles').value = p2.titles || data.target_titles || '';
+        if (document.getElementById('p2NumLeads')) document.getElementById('p2NumLeads').value = p2.num_leads || 100;
+    } else if (pipelineType === 'intent') {
+        const p3 = data.pipelines?.pipeline3 || {};
+        if (document.getElementById('p3Topic')) document.getElementById('p3Topic').value = p3.topic || data.topic || '';
+        if (document.getElementById('p3Domains')) document.getElementById('p3Domains').value = p3.domains || data.target_industries || '';
+        if (document.getElementById('p3Locations')) document.getElementById('p3Locations').value = p3.locations || data.target_locations || '';
+        if (document.getElementById('p3Titles')) document.getElementById('p3Titles').value = p3.titles || data.target_titles || '';
+        if (document.getElementById('p3NumLeads')) document.getElementById('p3NumLeads').value = p3.num_leads || 50;
+    }
+
+    // Scroll smoothly to active pipeline container
+    const activeForm = document.getElementById(`pipeline${pipelineType === 'verified' ? '1' : pipelineType === 'volume' ? '2' : '3'}Content`);
+    if (activeForm) {
+        activeForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
 // Tab Switching
 function switchPipelineTab(pipelineType) {
     // Update tab buttons
@@ -1940,11 +2069,13 @@ async function changeOutreachPitchType() {
 async function fetchCadenceDraft(pitchType) {
     if (!currentOutreachLead) return;
     try {
+        const currentModel = window.currentEngagementModel || (document.getElementById('hybridEngagementModel')?.value) || 'custom_engineering';
         const response = await apiRequest('/cadence/draft-single', {
             method: 'POST',
             body: JSON.stringify({
                 lead: currentOutreachLead,
-                pitch_type: pitchType
+                pitch_type: pitchType,
+                engagement_model: currentModel
             })
         });
         if (response?.draft) {

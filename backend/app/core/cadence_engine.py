@@ -146,6 +146,7 @@ def generate_personalized_draft(
     custom_instructions: str = "",
     sender_name: str = "Sales Team",
     sender_company: str = "Our Team",
+    engagement_model: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Generate role-aligned, high-converting outreach email copy.
@@ -163,6 +164,7 @@ def generate_personalized_draft(
     topic = lead.get("icp_topic") or lead.get("topic") or "AI automation & operational efficiency"
     temp = classify_lead_temperature(lead)
     raw_pitch_angle = str(lead.get("persona_pitch_angle") or lead.get("committee_pitch_angle") or "").strip()
+    model = (engagement_model or lead.get("engagement_model") or "custom_engineering").lower().strip()
 
     # Sanitize pitch angle: never allow internal debug slugs, snake_case flags, or raw strings into executive outreach
     invalid_slugs = {
@@ -195,22 +197,57 @@ def generate_personalized_draft(
             f"{sender_company}"
         )
     elif pitch_type == "economic_buyer":
-        subject = f"Accelerating {topic} outcomes for {company}"
-        angle_sentence = (
-            f"Specifically around {pitch_angle.lower()}, our partners typically see 30-40% operational efficiency gains within the first 60 days."
-            if pitch_angle
-            else f"We help companies like {company} streamline critical processes, eliminate pipeline bottlenecks, and scale revenue without adding headcount."
-        )
-        body = (
-            f"Hi {name},\n\n"
-            f"Given your leadership as {title} at {company}, I am reaching out because executive leaders in your space "
-            f"are prioritizing measurable ROI and reduced operational overhead around {topic}.\n\n"
-            f"{angle_sentence}\n\n"
-            f"Do you have 15 minutes next week for a high-level briefing on how we could drive similar bottom-line gains for {company}?\n\n"
-            f"Best regards,\n"
-            f"{sender_name}\n"
-            f"{sender_company}"
-        )
+        if model == "custom_engineering":
+            subject = f"Custom {topic} engineering for {company}"
+            angle_sentence = (
+                f"{pitch_angle}"
+                if pitch_angle
+                else f"Rather than forcing rigid off-the-shelf software or waiting months to hire in-house, our engineering team builds and deploys custom {topic} solutions tailored to {company}'s exact stack on milestone delivery."
+            )
+            body = (
+                f"Hi {name},\n\n"
+                f"Given your leadership as {title} at {company}, I am reaching out because leadership in your space "
+                f"is prioritizing custom efficiency and measurable ROI around {topic}.\n\n"
+                f"{angle_sentence}\n\n"
+                f"Do you have 15 minutes next week for a brief briefing on how we could engineer similar bottom-line gains for {company}?\n\n"
+                f"Best regards,\n"
+                f"{sender_name}\n"
+                f"{sender_company}"
+            )
+        elif model == "staff_augmentation":
+            subject = f"Dedicated engineering squad for {company}'s {topic} roadmap"
+            angle_sentence = (
+                f"{pitch_angle}"
+                if pitch_angle
+                else f"Internal developer bandwidth is usually the biggest bottleneck to shipping your {topic} roadmap. We provide senior, vetted engineering squads ready to plug into your stack within days."
+            )
+            body = (
+                f"Hi {name},\n\n"
+                f"Given your leadership driving technical roadmap execution as {title} at {company}, "
+                f"we partner with engineering leaders to clear sprint backlogs around {topic}.\n\n"
+                f"{angle_sentence}\n\n"
+                f"Could we share a 10-minute overview of our squad capabilities and past milestone projects?\n\n"
+                f"Best regards,\n"
+                f"{sender_name}\n"
+                f"{sender_company}"
+            )
+        else:
+            subject = f"Accelerating {topic} outcomes for {company}"
+            angle_sentence = (
+                f"Specifically around {pitch_angle.lower()}, our partners typically see 30-40% operational efficiency gains within the first 60 days."
+                if pitch_angle
+                else f"We help companies like {company} streamline critical processes, eliminate pipeline bottlenecks, and scale revenue without adding headcount."
+            )
+            body = (
+                f"Hi {name},\n\n"
+                f"Given your leadership as {title} at {company}, I am reaching out because executive leaders in your space "
+                f"are prioritizing measurable ROI and reduced operational overhead around {topic}.\n\n"
+                f"{angle_sentence}\n\n"
+                f"Do you have 15 minutes next week for a high-level briefing on how we could drive similar bottom-line gains for {company}?\n\n"
+                f"Best regards,\n"
+                f"{sender_name}\n"
+                f"{sender_company}"
+            )
     elif pitch_type == "technical_evaluator":
         subject = f"Architecture & integration for {company}'s {topic}"
         angle_sentence = (

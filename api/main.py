@@ -4222,6 +4222,40 @@ async def send_all_drafts_endpoint(
 
 
 
+# ==================== HYBRID ICP SYNTHESIS ENDPOINTS ====================
+
+class HybridSynthesizeRequest(BaseModel):
+    capability_brief: str = Field(..., description="What skills, solutions, or products you offer")
+    engagement_model: str = Field("custom_engineering", description="Commercial engagement model")
+    website_url: Optional[str] = Field("", description="Optional company or portfolio website URL")
+    target_locations: Optional[str] = Field("", description="Optional target geographic locations")
+    additional_notes: Optional[str] = Field("", description="Optional additional instructions")
+
+
+@app.post("/api/icp/hybrid-synthesize")
+async def hybrid_synthesize_icp(
+    request: HybridSynthesizeRequest,
+    current_user: Dict = Depends(get_current_user)
+):
+    """
+    Synthesize high-converting ICP configuration and multi-channel pitch strategy.
+    Combines passive website/tech-stack context with active capability brief and engagement model.
+    """
+    from backend.app.core.hybrid_icp_engine import synthesize_hybrid_icp
+    try:
+        result = synthesize_hybrid_icp(
+            capability_brief=request.capability_brief,
+            engagement_model=request.engagement_model,
+            website_url=request.website_url,
+            target_locations=request.target_locations,
+            additional_notes=request.additional_notes
+        )
+        return result
+    except Exception as e:
+        logger.error(f"Hybrid ICP synthesis error: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to synthesize ICP: {str(e)}")
+
+
 # ==================== CADENCE & SALES AUTOMATION ENDPOINTS ====================
 
 from backend.app.core import cadence_engine
@@ -4232,6 +4266,7 @@ class CadenceDraftRequest(BaseModel):
     lead: Dict[str, Any]
     pitch_type: Optional[str] = "auto"
     custom_instructions: Optional[str] = ""
+    engagement_model: Optional[str] = None
 
 
 class CadenceSendAndEnrollRequest(BaseModel):
@@ -4313,6 +4348,7 @@ async def generate_single_lead_draft(
         custom_instructions=request.custom_instructions or "",
         sender_name=sender_profile["sender_name"],
         sender_company=sender_profile["sender_company"],
+        engagement_model=request.engagement_model or request.lead.get("engagement_model"),
     )
     return {"status": "success", "draft": draft}
 
