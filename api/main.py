@@ -47,6 +47,7 @@ from backend.app.core.data_models import LeadProfile
 from backend.app.core import database
 from backend.app.core import subscription_manager
 from backend.app.core import config
+from backend.app.core.db_paths import USERS_DB_PATH, LEADS_DB_PATH
 from backend.app.core.revenue_intelligence import attach_revenue_intelligence
 from backend.app.core import autonomous_workflow
 from backend.app.core.company_intelligence import (
@@ -158,20 +159,20 @@ app = FastAPI(
 )
 
 # CORS configuration - Allow frontend to connect
-# For separate deployment, update allow_origins with your frontend URL
+_cors_env = os.getenv("CORS_ORIGINS", "*").strip()
+_allowed_origins = ["*"] if _cors_env == "*" else [o.strip() for o in _cors_env.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",  # Local frontend dev
-        "http://localhost:5000",  # Alternative local port
-        "http://localhost:8000",  # Same-origin (combined deployment)
-        "*",  # Allow all (development only - restrict in production!)
-    ],
-    allow_credentials=True,
+    allow_origins=_allowed_origins,
+    allow_credentials=True if _allowed_origins != ["*"] else False,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition", "X-CSV-Path"],
 )
+
+# Multi-tenant & production flags
+INCLUDE_LEGACY_GLOBAL_LEADS = os.getenv("INCLUDE_LEGACY_GLOBAL_LEADS", "false").lower() in {"1", "true", "yes"}
 
 # Security
 security = HTTPBearer()
@@ -187,7 +188,7 @@ logger = logging.getLogger(__name__)
 
 def init_users_db():
     """Initialize users database"""
-    conn = sqlite3.connect('users.db')
+    conn = sqlite3.connect(USERS_DB_PATH)
     cursor = conn.cursor()
     
     cursor.execute('''
@@ -200,7 +201,7 @@ def init_users_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             last_login TIMESTAMP,
             is_active BOOLEAN DEFAULT 1,
-            subscription_tier TEXT DEFAULT 'free'
+            subscription_tier TEXT DEFAULT 'starter'
         )
     ''')
     
@@ -227,13 +228,54 @@ def init_users_db():
             FOREIGN KEY (user_id) REFERENCES users (id)
         )
     ''')
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS workspace_profiles (
+            user_id INTEGER PRIMARY KEY,
+            company_name TEXT,
+            website_url TEXT,
+            engagement_model TEXT DEFAULT 'custom_engineering',
+            value_proposition TEXT,
+            booking_link TEXT,
+            target_locations TEXT,
+            byok_keys TEXT,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users (id)
+        )
+    ''')
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS draft_batches (
+            file_id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            icp_topic TEXT,
+            pipeline_source TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users (id)
+        )
+    ''')
+
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS email_settings (
+            user_id INTEGER PRIMARY KEY,
+            email_mode TEXT NOT NULL DEFAULT 'personal',
+            user_email_prefix TEXT,
+            provider TEXT,
+            from_email TEXT,
+            from_name TEXT,
+            config TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users (id)
+        )
+    ''')
     
     conn.commit()
     conn.close()
 
 def init_pipeline_jobs_db():
     """Initialize pipeline jobs tracking database"""
-    conn = sqlite3.connect('users.db')
+    conn = sqlite3.connect(USERS_DB_PATH)
     cursor = conn.cursor()
     
     cursor.execute('''
@@ -354,7 +396,7 @@ class PipelineJobResponse(BaseModel):
 
 class SubscriptionUpgradeRequest(BaseModel):
     user_id: Optional[int] = None
-    new_tier: str = Field(..., pattern="^(alpha|beta|premium)$")
+    new_tier: str = Field(..., pattern="^(starter|alpha|beta|premium)$")
 
 
 class AutonomousWorkflowStartRequest(BaseModel):
@@ -517,7 +559,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
             raise HTTPException(status_code=401, detail="Invalid authentication credentials")
         
         # Get user from database
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM users WHERE id = ? AND is_active = 1", (user_id,))
@@ -554,7 +596,7 @@ async def register(user: UserRegister):
     """Register a new user"""
     conn = None
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -564,10 +606,10 @@ async def register(user: UserRegister):
             conn.close()
             raise HTTPException(status_code=400, detail="Email already registered")
         
-        # Hash password and create user
+        # Hash password and create user (default to 'starter' free trial workspace)
         password_hash = hash_password(user.password)
         cursor.execute(
-            "INSERT INTO users (email, password_hash, full_name, company) VALUES (?, ?, ?, ?)",
+            "INSERT INTO users (email, password_hash, full_name, company, subscription_tier) VALUES (?, ?, ?, ?, 'starter')",
             (user.email, password_hash, user.full_name, user.company)
         )
         conn.commit()
@@ -617,7 +659,7 @@ async def register(user: UserRegister):
 async def login(user: UserLogin):
     """Login user"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -676,11 +718,13 @@ async def get_me(current_user: Dict = Depends(get_current_user)):
 
 
 def _subscription_payload(user: Dict) -> Dict:
-    tier = (user.get("subscription_tier") or "free").lower()
-    is_active = tier in {"alpha", "beta", "premium"}
+    tier = (user.get("subscription_tier") or "starter").lower()
+    if tier == "free":
+        tier = "starter"
+    is_active = tier in {"starter", "alpha", "beta", "premium"}
     is_beta = tier in {"beta", "premium"}
-    monthly_limit = 3000 if is_beta else 1500 if tier == "alpha" else 0
-    daily_batch = 100 if is_beta else 50 if tier == "alpha" else 0
+    monthly_limit = 3000 if is_beta else 1500 if tier == "alpha" else 50
+    daily_batch = 100 if is_beta else 50 if tier == "alpha" else 15
     return {
         "tier": tier,
         "status": "active" if is_active else "none",
@@ -694,10 +738,10 @@ def _subscription_payload(user: Dict) -> Dict:
 
 
 def _set_user_subscription(user_id: int, tier: str) -> Dict:
-    tier = (tier or "free").lower()
-    if tier not in {"alpha", "beta", "premium"}:
+    tier = (tier or "starter").lower()
+    if tier not in {"starter", "alpha", "beta", "premium"}:
         raise HTTPException(status_code=400, detail="Invalid subscription tier")
-    conn = sqlite3.connect("users.db")
+    conn = sqlite3.connect(USERS_DB_PATH)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     cursor.execute("UPDATE users SET subscription_tier = ? WHERE id = ?", (tier, user_id))
@@ -771,7 +815,7 @@ async def create_campaign(
 ):
     """Create a new lead generation campaign"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         
         # Create campaign
@@ -814,7 +858,7 @@ async def create_campaign(
 async def get_campaigns(current_user: Dict = Depends(get_current_user)):
     """Get all campaigns for current user, merging pipeline jobs and legacy campaigns"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -874,7 +918,7 @@ async def get_campaign(
 ):
     """Get campaign details"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -904,7 +948,7 @@ async def get_campaign_leads(
     """Get all leads for a campaign"""
     try:
         # Verify campaign ownership
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
             "SELECT id FROM campaigns WHERE id = ? AND user_id = ?",
@@ -1078,7 +1122,7 @@ async def check_responses(
     try:
         import sqlite3 as _sqlite3
         from datetime import datetime as _dt
-        cadence_db = str(Path(__file__).parent.parent / "users.db")
+        cadence_db = USERS_DB_PATH
         
         # Count active cadence leads
         conn = _sqlite3.connect(cadence_db)
@@ -1167,7 +1211,7 @@ async def get_dashboard_stats(current_user: Dict = Depends(get_current_user)):
             or str(lead.get("revenue_tier") or "").lower() in {"hot", "high", "gold", "platinum"}
         )
 
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         cursor.execute("""
             SELECT (SELECT COUNT(*) FROM campaigns WHERE user_id = ?) + 
@@ -1223,7 +1267,7 @@ def process_campaign(campaign_id: int, user_id: int, icp_config: Dict):
         leads = database.get_leads_by_status('verified')
         
         # Update campaign
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE campaigns SET status = ?, leads_count = ? WHERE id = ?",
@@ -1237,7 +1281,7 @@ def process_campaign(campaign_id: int, user_id: int, icp_config: Dict):
     except Exception as e:
         logger.error(f"Campaign processing error: {e}")
         # Update campaign status to failed
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
             "UPDATE campaigns SET status = ? WHERE id = ?",
@@ -1289,7 +1333,7 @@ async def save_email_settings(
 ):
     """Save email configuration for user"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         
         # Create email_settings table if not exists
@@ -1308,8 +1352,17 @@ async def save_email_settings(
             )
         ''')
         
-        # Build config based on mode
+        # Preserve existing secrets if omitted during partial updates
         import json
+        cursor.execute("SELECT config FROM email_settings WHERE user_id = ?", (current_user['id'],))
+        existing_row = cursor.fetchone()
+        existing_cfg = {}
+        if existing_row and existing_row[0]:
+            try:
+                existing_cfg = json.loads(existing_row[0])
+            except Exception:
+                existing_cfg = {}
+
         config = {}
         from_email = None
         provider = None
@@ -1325,20 +1378,20 @@ async def save_email_settings(
             from_email = settings.from_email
             provider = settings.provider
             if settings.provider == 'gmail':
-                config['gmail_app_password'] = settings.gmail_app_password
+                config['gmail_app_password'] = settings.gmail_app_password or existing_cfg.get('gmail_app_password')
             elif settings.provider == 'sendgrid':
-                config['sendgrid_api_key'] = settings.sendgrid_api_key
+                config['sendgrid_api_key'] = settings.sendgrid_api_key or existing_cfg.get('sendgrid_api_key')
                 config['sendgrid_domain'] = settings.sendgrid_domain
             elif settings.provider == 'smtp':
                 config['smtp_host'] = settings.smtp_host
                 config['smtp_port'] = settings.smtp_port
                 config['smtp_username'] = settings.smtp_username
-                config['smtp_password'] = settings.smtp_password
+                config['smtp_password'] = settings.smtp_password or existing_cfg.get('smtp_password')
             elif settings.provider == 'smartlead':
-                config['smartlead_api_key'] = settings.smartlead_api_key
+                config['smartlead_api_key'] = settings.smartlead_api_key or existing_cfg.get('smartlead_api_key')
                 config['smartlead_campaign_id'] = settings.smartlead_campaign_id
             elif settings.provider == 'instantly':
-                config['instantly_api_key'] = settings.instantly_api_key
+                config['instantly_api_key'] = settings.instantly_api_key or existing_cfg.get('instantly_api_key')
                 config['instantly_campaign_id'] = settings.instantly_campaign_id
             
             if settings.smartlead_api_key:
@@ -1379,7 +1432,7 @@ async def save_email_settings(
 async def get_email_settings(current_user: Dict = Depends(get_current_user)):
     """Get email configuration for user"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -1456,6 +1509,164 @@ async def check_domain_deliverability(
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+def _mask_secret(value: Optional[str]) -> str:
+    v = (value or "").strip()
+    if not v:
+        return ""
+    if len(v) <= 6:
+        return "****"
+    return f"{v[:3]}...{v[-4:]}"
+
+
+class WorkspaceProfileRequest(BaseModel):
+    company_name: Optional[str] = ""
+    website_url: Optional[str] = ""
+    engagement_model: Optional[str] = "custom_engineering"
+    value_proposition: Optional[str] = ""
+    booking_link: Optional[str] = ""
+    target_locations: Optional[str] = ""
+    apollo_api_key: Optional[str] = None
+    serper_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    groq_api_key: Optional[str] = None
+
+
+class EmailTestRequest(BaseModel):
+    to_email: Optional[EmailStr] = None
+
+
+def _get_workspace_profile(user_id: int) -> Dict[str, Any]:
+    """Load saved workspace offering profile and masked BYOK metadata."""
+    try:
+        conn = sqlite3.connect(USERS_DB_PATH)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT * FROM workspace_profiles WHERE user_id = ?",
+            (user_id,),
+        )
+        row = cursor.fetchone()
+        conn.close()
+        if not row:
+            return {}
+        data = dict(row)
+        try:
+            data["byok"] = json.loads(data.get("byok_keys") or "{}")
+        except Exception:
+            data["byok"] = {}
+        return data
+    except Exception:
+        return {}
+
+
+@app.get("/api/settings/profile")
+async def get_workspace_profile(current_user: Dict = Depends(get_current_user)):
+    """Get customer's company offering profile and BYOK integration status."""
+    profile = _get_workspace_profile(current_user["id"])
+    byok = profile.get("byok") or {}
+    return {
+        "status": "success",
+        "profile": {
+            "company_name": profile.get("company_name") or current_user.get("company") or "",
+            "website_url": profile.get("website_url") or "",
+            "engagement_model": profile.get("engagement_model") or "custom_engineering",
+            "value_proposition": profile.get("value_proposition") or "",
+            "booking_link": profile.get("booking_link") or "",
+            "target_locations": profile.get("target_locations") or "",
+            "has_apollo_key": bool(byok.get("apollo_api_key")),
+            "has_serper_key": bool(byok.get("serper_api_key")),
+            "has_openai_key": bool(byok.get("openai_api_key")),
+            "has_groq_key": bool(byok.get("groq_api_key")),
+            "apollo_key_preview": _mask_secret(byok.get("apollo_api_key")),
+            "serper_key_preview": _mask_secret(byok.get("serper_api_key")),
+            "openai_key_preview": _mask_secret(byok.get("openai_api_key")),
+            "groq_key_preview": _mask_secret(byok.get("groq_api_key")),
+        },
+        "platform_capabilities": {
+            "apollo_available": bool(os.getenv("APOLLO_API_KEY") or byok.get("apollo_api_key")),
+            "serper_available": bool(os.getenv("SERPER_API_KEY") or byok.get("serper_api_key")),
+            "llm_available": bool(os.getenv("OPENAI_API_KEY") or os.getenv("GROQ_API_KEY") or byok.get("openai_api_key") or byok.get("groq_api_key")),
+        },
+    }
+
+
+@app.post("/api/settings/profile")
+async def save_workspace_profile(
+    request: WorkspaceProfileRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    """Save customer's company profile, value proposition, booking link, and optional BYOK keys."""
+    existing = _get_workspace_profile(current_user["id"])
+    byok = dict(existing.get("byok") or {})
+
+    for key_field in ("apollo_api_key", "serper_api_key", "openai_api_key", "groq_api_key"):
+        incoming = getattr(request, key_field, None)
+        if incoming is not None:
+            cleaned = incoming.strip()
+            if cleaned == "__CLEAR__":
+                byok.pop(key_field, None)
+            elif cleaned and "..." not in cleaned and "****" not in cleaned:
+                byok[key_field] = cleaned
+
+    conn = sqlite3.connect(USERS_DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT OR REPLACE INTO workspace_profiles (
+            user_id, company_name, website_url, engagement_model,
+            value_proposition, booking_link, target_locations, byok_keys, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """,
+        (
+            current_user["id"],
+            (request.company_name or "").strip(),
+            (request.website_url or "").strip(),
+            (request.engagement_model or "custom_engineering").strip(),
+            (request.value_proposition or "").strip(),
+            (request.booking_link or "").strip(),
+            (request.target_locations or "").strip(),
+            json.dumps(byok),
+        ),
+    )
+    if (request.company_name or "").strip():
+        cursor.execute(
+            "UPDATE users SET company = ? WHERE id = ?",
+            (request.company_name.strip(), current_user["id"]),
+        )
+    conn.commit()
+    conn.close()
+
+    return {"status": "success", "message": "Workspace profile saved successfully"}
+
+
+@app.get("/api/settings/onboarding-status")
+async def get_onboarding_status(current_user: Dict = Depends(get_current_user)):
+    """Return setup checklist completion flags for external customers."""
+    profile = _get_workspace_profile(current_user["id"])
+    has_profile = bool((profile.get("value_proposition") or "").strip() or (profile.get("company_name") or "").strip())
+
+    conn = sqlite3.connect(USERS_DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT email_mode, provider, from_email FROM email_settings WHERE user_id = ?", (current_user["id"],))
+    email_row = cursor.fetchone()
+    cursor.execute("SELECT COUNT(*) FROM pipeline_jobs WHERE user_id = ? AND status = 'completed'", (current_user["id"],))
+    completed_jobs = cursor.fetchone()[0]
+    conn.close()
+
+    has_email = bool(email_row and (email_row[2] or email_row[1]))
+    has_leads = completed_jobs > 0
+    return {
+        "status": "success",
+        "steps": {
+            "profile_configured": has_profile,
+            "email_configured": has_email,
+            "first_leads_generated": has_leads,
+        },
+        "completed_count": int(has_profile) + int(has_email) + int(has_leads),
+        "total_steps": 3,
+    }
+
+
 def _display_name_from_email(email: str) -> str:
     local = (email or "").split("@", 1)[0]
     local = re.sub(r"\d+", " ", local)
@@ -1464,10 +1675,12 @@ def _display_name_from_email(email: str) -> str:
 
 
 def _sender_profile_for_user(current_user: Dict) -> Dict[str, str]:
-    """Resolve clean sender identity for generated outreach drafts."""
+    """Resolve clean sender identity and company offering context for generated outreach drafts."""
+    workspace = _get_workspace_profile(current_user["id"])
     sender_name = (current_user.get("full_name") or "").strip()
     sender_company = (
-        current_user.get("company")
+        workspace.get("company_name")
+        or current_user.get("company")
         or os.getenv("SENDER_COMPANY")
         or os.getenv("COMPANY_NAME")
         or ""
@@ -1475,7 +1688,7 @@ def _sender_profile_for_user(current_user: Dict) -> Dict[str, str]:
     from_email = current_user.get("email") or ""
 
     try:
-        conn = sqlite3.connect("users.db")
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute(
@@ -1491,12 +1704,15 @@ def _sender_profile_for_user(current_user: Dict) -> Dict[str, str]:
         pass
 
     if not sender_name:
-        sender_name = _display_name_from_email(from_email) or "Aravind"
+        sender_name = _display_name_from_email(from_email) or "Sales Team"
     if sender_company.lower() in {"our company", "company", "n/a", "none", "null"}:
         sender_company = ""
     return {
         "sender_name": sender_name,
         "sender_company": sender_company,
+        "value_proposition": (workspace.get("value_proposition") or "").strip(),
+        "booking_link": (workspace.get("booking_link") or "").strip(),
+        "engagement_model": (workspace.get("engagement_model") or "custom_engineering").strip(),
     }
 
 @app.post("/api/leads/{lead_id}/send-email")
@@ -1515,7 +1731,7 @@ async def send_email_to_lead(
             raise HTTPException(status_code=404, detail="Lead not found or no email available")
         
         # Get email settings
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute(
@@ -2221,7 +2437,7 @@ async def get_domain_pool_status(
 def update_job_status(job_id: str, status: str, progress: int = None, message: str = None, results: dict = None, error: str = None):
     """Update pipeline job status"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         
         updates = []
@@ -2280,7 +2496,9 @@ def _parse_job_results(job) -> Dict:
 
 
 def _safe_legacy_leads_by_pipeline_source(pipeline_source: str) -> List[Any]:
-    """Read legacy leads when that schema exists; otherwise use job history only."""
+    """Read legacy global leads only when explicitly enabled for single-tenant legacy mode."""
+    if not INCLUDE_LEGACY_GLOBAL_LEADS:
+        return []
     try:
         return database.get_leads_by_pipeline_source(pipeline_source)
     except Exception as exc:
@@ -2492,7 +2710,7 @@ def _completed_job_leads_for_user(user_id: int, pipeline_type: str, limit: int =
     pipeline_types = pipeline_type_aliases.get(pipeline_type, [pipeline_type])
     placeholders = ", ".join("?" for _ in pipeline_types)
 
-    conn = sqlite3.connect('users.db')
+    conn = sqlite3.connect(USERS_DB_PATH)
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
     cursor.execute(
@@ -2943,7 +3161,7 @@ async def execute_pipeline1(
         job_id = f"p1_{uuid.uuid4().hex[:12]}"
         
         # Create job record
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO pipeline_jobs (id, user_id, pipeline_type, config, status) VALUES (?, ?, ?, ?, ?)",
@@ -2984,7 +3202,7 @@ async def execute_pipeline2(
         job_id = f"p2_{uuid.uuid4().hex[:12]}"
         
         # Create job record
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO pipeline_jobs (id, user_id, pipeline_type, config, status) VALUES (?, ?, ?, ?, ?)",
@@ -3032,7 +3250,7 @@ async def execute_pipeline3(
         job_id = f"p3_{uuid.uuid4().hex[:12]}"
         
         # Create job record
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO pipeline_jobs (id, user_id, pipeline_type, config, status) VALUES (?, ?, ?, ?, ?)",
@@ -3180,7 +3398,7 @@ async def get_pipeline_job_status(
 ):
     """Get status of a pipeline job"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -3219,7 +3437,7 @@ async def get_pipeline_results(
 ):
     """Get results of a completed pipeline job"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -3315,7 +3533,7 @@ async def get_revenue_intelligence(
 ):
     """Get unified revenue intelligence for a completed pipeline job."""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute(
@@ -3514,7 +3732,7 @@ async def download_results_csv(
 ):
     """Download pipeline results as CSV"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -3582,7 +3800,7 @@ async def get_user_pipeline_jobs(
 ):
     """Get all pipeline jobs for current user"""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         
@@ -3644,7 +3862,7 @@ async def start_autonomous_workflow(
 ):
     """Create the end-to-end autonomous workflow from a completed pipeline job."""
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute(
@@ -3702,6 +3920,14 @@ async def start_autonomous_workflow(
                             pipeline_source=pipeline_source,
                             sender_name=sender_profile["sender_name"],
                             sender_company=sender_profile["sender_company"],
+                            sender_value_prop=sender_profile.get("value_proposition", ""),
+                            booking_link=sender_profile.get("booking_link", ""),
+                        )
+                        _register_draft_batch(
+                            file_id=workflow["id"],
+                            user_id=current_user["id"],
+                            icp_topic=payload.icp_topic or job_config.get("topic", ""),
+                            pipeline_source=pipeline_source,
                         )
                         drafts = load_drafts(workflow["id"])
                         workflow = autonomous_workflow.attach_drafts_to_workflow(
@@ -3712,7 +3938,16 @@ async def start_autonomous_workflow(
                         )
 
                         if payload.auto_send_email and not payload.require_approval:
-                            send_result = send_all_drafts(workflow["id"], delay=1.0)
+                            def _wf_sender(to_email: str, subject: str, body: str, lead_metadata: Dict = None):
+                                return _dispatch_cadence_email(
+                                    to_email=to_email,
+                                    subject=subject,
+                                    body=body,
+                                    user_id=current_user["id"],
+                                    allow_simulation=False,
+                                )
+
+                            send_result = send_all_drafts(workflow["id"], delay=1.0, custom_sender_func=_wf_sender)
                             drafts = load_drafts(workflow["id"])
                             workflow = autonomous_workflow.apply_send_result(workflow, send_result, drafts=drafts)
                     except Exception as draft_error:
@@ -4025,14 +4260,80 @@ class GenerateDraftsRequest(BaseModel):
     icp_topic: str = Field("", description="ICP topic for email personalisation")
 
 
+def _register_draft_batch(file_id: str, user_id: int, icp_topic: str = "", pipeline_source: str = "") -> None:
+    """Record user ownership of a draft batch in SQLite for multi-tenant isolation."""
+    if not file_id:
+        return
+    try:
+        conn = sqlite3.connect(USERS_DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT OR REPLACE INTO draft_batches (file_id, user_id, icp_topic, pipeline_source, created_at)
+            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """,
+            (file_id, user_id, icp_topic or "", pipeline_source or ""),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as exc:
+        logger.warning(f"Could not register draft batch ownership: {exc}")
+
+
+def _user_owns_draft_batch(file_id: str, user_id: int) -> bool:
+    """Verify the requesting customer owns the draft batch (or legacy owner mode is active)."""
+    try:
+        conn = sqlite3.connect(USERS_DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("SELECT user_id FROM draft_batches WHERE file_id = ?", (file_id,))
+        row = cursor.fetchone()
+        if row is not None:
+            conn.close()
+            return int(row[0]) == int(user_id)
+        # Fallback: check if file_id matches a pipeline_job owned by this user
+        cursor.execute("SELECT user_id FROM pipeline_jobs WHERE id = ?", (file_id,))
+        job_row = cursor.fetchone()
+        conn.close()
+        if job_row is not None:
+            return int(job_row[0]) == int(user_id)
+    except Exception as exc:
+        logger.warning(f"Draft ownership check warning: {exc}")
+    return INCLUDE_LEGACY_GLOBAL_LEADS
+
+
 @app.get("/api/email-drafts")
 async def get_draft_batches(current_user: Dict = Depends(get_current_user)):
-    """List all draft batch files (newest first)."""
+    """List draft batch files belonging to the current customer (newest first)."""
     if not EMAIL_DRAFTS_AVAILABLE:
         raise HTTPException(status_code=501, detail="Email drafts module not available")
     try:
-        files = list_draft_files()
-        return {"batches": files}
+        all_files = set(list_draft_files())
+        conn = sqlite3.connect(USERS_DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT file_id FROM draft_batches WHERE user_id = ?
+            UNION
+            SELECT id AS file_id FROM pipeline_jobs WHERE user_id = ?
+            """,
+            (current_user["id"], current_user["id"]),
+        )
+        owned_ids = {row[0] for row in cursor.fetchall()}
+        conn.close()
+
+        # Also include autonomous workflow IDs owned by user
+        try:
+            wf_ids = {w.get("id") for w in autonomous_workflow.list_workflows(current_user["id"], limit=50) if w.get("id")}
+            owned_ids.update(wf_ids)
+        except Exception:
+            pass
+
+        if INCLUDE_LEGACY_GLOBAL_LEADS:
+            batches = list_draft_files()
+        else:
+            ordered = [f for f in list_draft_files() if f in owned_ids and f in all_files]
+            batches = ordered
+        return {"batches": batches}
     except Exception as e:
         logger.error(f"List draft files error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -4056,7 +4357,7 @@ async def generate_email_drafts(
         job_id = request.job_id
 
         # Load pipeline results from jobs table
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute(
@@ -4110,6 +4411,14 @@ async def generate_email_drafts(
             pipeline_source=pipeline_source,
             sender_name=sender_profile["sender_name"],
             sender_company=sender_profile["sender_company"],
+            sender_value_prop=sender_profile.get("value_proposition", ""),
+            booking_link=sender_profile.get("booking_link", ""),
+        )
+        _register_draft_batch(
+            file_id=job_id,
+            user_id=current_user["id"],
+            icp_topic=request.icp_topic,
+            pipeline_source=pipeline_source,
         )
 
         return {
@@ -4131,6 +4440,8 @@ async def get_drafts(file_id: str, current_user: Dict = Depends(get_current_user
     """Get all drafts in a batch file."""
     if not EMAIL_DRAFTS_AVAILABLE:
         raise HTTPException(status_code=501, detail="Email drafts module not available")
+    if not _user_owns_draft_batch(file_id, current_user["id"]):
+        raise HTTPException(status_code=404, detail="Draft batch not found")
     try:
         drafts = load_drafts(file_id)
         if not drafts:
@@ -4153,6 +4464,8 @@ async def edit_draft(
     """Update subject and/or body of a single draft."""
     if not EMAIL_DRAFTS_AVAILABLE:
         raise HTTPException(status_code=501, detail="Email drafts module not available")
+    if not _user_owns_draft_batch(file_id, current_user["id"]):
+        raise HTTPException(status_code=404, detail="Draft batch not found")
     try:
         result = update_draft(file_id, draft_id, request.subject, request.body)
         if "error" in result:
@@ -4171,11 +4484,22 @@ async def send_single_draft(
     draft_id: str,
     current_user: Dict = Depends(get_current_user)
 ):
-    """Send a single draft email. The user must have reviewed it first."""
+    """Send a single draft email using the customer's configured email provider."""
     if not EMAIL_DRAFTS_AVAILABLE:
         raise HTTPException(status_code=501, detail="Email drafts module not available")
+    if not _user_owns_draft_batch(file_id, current_user["id"]):
+        raise HTTPException(status_code=404, detail="Draft batch not found")
     try:
-        result = send_draft(file_id, draft_id)
+        def _user_sender(to_email: str, subject: str, body: str, lead_metadata: Dict = None):
+            return _dispatch_cadence_email(
+                to_email=to_email,
+                subject=subject,
+                body=body,
+                user_id=current_user["id"],
+                allow_simulation=False,
+            )
+
+        result = send_draft(file_id, draft_id, custom_sender_func=_user_sender)
         if not result.get("success"):
             raise HTTPException(status_code=400, detail=result.get("error", "Send failed"))
         try:
@@ -4201,11 +4525,22 @@ async def send_all_drafts_endpoint(
     file_id: str,
     current_user: Dict = Depends(get_current_user)
 ):
-    """Send ALL unsent drafts in a batch. Use with caution."""
+    """Send ALL unsent drafts in a batch using the customer's configured email provider."""
     if not EMAIL_DRAFTS_AVAILABLE:
         raise HTTPException(status_code=501, detail="Email drafts module not available")
+    if not _user_owns_draft_batch(file_id, current_user["id"]):
+        raise HTTPException(status_code=404, detail="Draft batch not found")
     try:
-        result = send_all_drafts(file_id, delay=1.0)
+        def _user_sender(to_email: str, subject: str, body: str, lead_metadata: Dict = None):
+            return _dispatch_cadence_email(
+                to_email=to_email,
+                subject=subject,
+                body=body,
+                user_id=current_user["id"],
+                allow_simulation=False,
+            )
+
+        result = send_all_drafts(file_id, delay=1.0, custom_sender_func=_user_sender)
         try:
             autonomous_workflow.sync_draft_statuses(
                 file_id,
@@ -4215,6 +4550,8 @@ async def send_all_drafts_endpoint(
         except Exception:
             pass
         return result
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Send all drafts error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -4285,54 +4622,154 @@ class CadenceConversionRequest(BaseModel):
     notes: Optional[str] = ""
 
 
-def _dispatch_cadence_email(to_email: str, subject: str, body: str, user_id: int) -> Dict[str, Any]:
-    """Helper to dispatch email via user's configured provider or log test delivery."""
+def _dispatch_cadence_email(
+    to_email: str,
+    subject: str,
+    body: str,
+    user_id: int,
+    allow_simulation: bool = True,
+) -> Dict[str, Any]:
+    """Dispatch email via the customer's configured email provider (Gmail, SMTP, SendGrid, or Company Domain)."""
+    configured_error = None
     try:
-        conn = sqlite3.connect('users.db')
+        conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM email_settings WHERE user_id = ?", (user_id,))
         settings_row = cursor.fetchone()
         conn.close()
-        
-        if settings_row and settings_row['email_mode'] == 'company_domain':
-            key = os.getenv('COMPANY_SENDGRID_API_KEY')
-            if key and key != 'your_sendgrid_api_key_here':
+
+        if settings_row:
+            email_mode = (settings_row["email_mode"] or "personal").lower()
+            provider = (settings_row["provider"] or "").lower()
+            from_email = (settings_row["from_email"] or "").strip()
+            from_name = (settings_row["from_name"] or "Sales Team").strip()
+            try:
+                cfg = json.loads(settings_row["config"] or "{}") if settings_row["config"] else {}
+            except Exception:
+                cfg = {}
+
+            if email_mode == "company_domain":
+                key = os.getenv("COMPANY_SENDGRID_API_KEY")
+                if key and key != "your_sendgrid_api_key_here":
+                    import requests
+                    r = requests.post(
+                        "https://api.sendgrid.com/v3/mail/send",
+                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                        json={
+                            "personalizations": [{"to": [{"email": to_email}]}],
+                            "from": {"email": from_email, "name": from_name},
+                            "subject": subject,
+                            "content": [{"type": "text/plain", "value": body}],
+                        },
+                        timeout=15,
+                    )
+                    if r.status_code in [200, 202]:
+                        return {"success": True, "provider": "company_sendgrid", "status": "sent", "simulated": False}
+                    configured_error = f"SendGrid HTTP {r.status_code}: {r.text[:200]}"
+                else:
+                    configured_error = "Company SendGrid API key is not configured on this server. Please switch to Personal Email (Gmail/SMTP/SendGrid)."
+
+            elif provider == "sendgrid" and cfg.get("sendgrid_api_key"):
                 import requests
                 r = requests.post(
-                    'https://api.sendgrid.com/v3/mail/send',
-                    headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'},
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={"Authorization": f"Bearer {cfg['sendgrid_api_key']}", "Content-Type": "application/json"},
                     json={
-                        'personalizations': [{'to': [{'email': to_email}]}],
-                        'from': {'email': settings_row['from_email'], 'name': settings_row['from_name'] or 'Sales Team'},
-                        'subject': subject,
-                        'content': [{'type': 'text/plain', 'value': body}]
+                        "personalizations": [{"to": [{"email": to_email}]}],
+                        "from": {"email": from_email, "name": from_name},
+                        "subject": subject,
+                        "content": [{"type": "text/plain", "value": body}],
                     },
-                    timeout=15
+                    timeout=15,
                 )
                 if r.status_code in [200, 202]:
-                    return {"provider": "sendgrid", "status": "sent"}
-                    
-        elif settings_row and settings_row['email_mode'] == 'custom_smtp':
-            import smtplib
-            from email.mime.text import MIMEText
-            msg = MIMEText(body, 'plain')
-            msg['Subject'] = subject
-            msg['From'] = settings_row['from_email']
-            msg['To'] = to_email
-            
-            with smtplib.SMTP(settings_row['smtp_host'], settings_row['smtp_port'], timeout=15) as server:
-                if settings_row['smtp_use_tls']:
-                    server.starttls()
-                if settings_row['smtp_username'] and settings_row['smtp_password']:
-                    server.login(settings_row['smtp_username'], settings_row['smtp_password'])
-                server.send_message(msg)
-            return {"provider": "custom_smtp", "status": "sent"}
-    except Exception as exc:
-        logger.warning(f"Cadence email direct send exception (falling back to test mode): {exc}")
+                    return {"success": True, "provider": "sendgrid", "status": "sent", "simulated": False}
+                configured_error = f"SendGrid HTTP {r.status_code}: {r.text[:200]}"
 
-    logger.info(f"Cadence email simulated/delivered to {to_email} with subject: {subject}")
-    return {"provider": "simulated_local", "status": "sent", "to": to_email}
+            elif provider == "gmail" and cfg.get("gmail_app_password") and from_email:
+                import smtplib
+                from email.mime.text import MIMEText
+                msg = MIMEText(body, "plain", "utf-8")
+                msg["Subject"] = subject
+                msg["From"] = f"{from_name} <{from_email}>" if from_name else from_email
+                msg["To"] = to_email
+                with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
+                    server.starttls()
+                    server.login(from_email, cfg["gmail_app_password"])
+                    server.send_message(msg)
+                return {"success": True, "provider": "gmail_smtp", "status": "sent", "simulated": False}
+
+            elif (provider == "smtp" or email_mode == "custom_smtp") and cfg.get("smtp_host"):
+                import smtplib
+                from email.mime.text import MIMEText
+                smtp_port = int(cfg.get("smtp_port") or 587)
+                smtp_user = (cfg.get("smtp_username") or from_email or "").strip()
+                smtp_pass = cfg.get("smtp_password") or ""
+                msg = MIMEText(body, "plain", "utf-8")
+                msg["Subject"] = subject
+                msg["From"] = f"{from_name} <{from_email or smtp_user}>"
+                msg["To"] = to_email
+                if smtp_port == 465:
+                    with smtplib.SMTP_SSL(cfg["smtp_host"], smtp_port, timeout=20) as server:
+                        if smtp_user and smtp_pass:
+                            server.login(smtp_user, smtp_pass)
+                        server.send_message(msg)
+                else:
+                    with smtplib.SMTP(cfg["smtp_host"], smtp_port, timeout=20) as server:
+                        server.starttls()
+                        if smtp_user and smtp_pass:
+                            server.login(smtp_user, smtp_pass)
+                        server.send_message(msg)
+                return {"success": True, "provider": "custom_smtp", "status": "sent", "simulated": False}
+            else:
+                configured_error = "Email provider selected but credentials are incomplete. Please update Settings > Email."
+        else:
+            configured_error = "No email provider configured yet. Please configure Gmail, Custom SMTP, or SendGrid in Settings."
+    except Exception as exc:
+        configured_error = str(exc)
+        logger.warning(f"Cadence email direct send failed for user {user_id}: {exc}")
+
+    if not allow_simulation:
+        return {"success": False, "provider": "unconfigured", "status": "failed", "error": configured_error or "Email provider not configured"}
+
+    logger.info(f"Cadence email simulated (no live email credentials) for {to_email}: {subject}")
+    return {
+        "success": True,
+        "provider": "simulated_local",
+        "status": "simulated",
+        "simulated": True,
+        "to": to_email,
+        "warning": configured_error or "Simulated delivery (configure Gmail/SMTP/SendGrid in Settings for live sending).",
+    }
+
+
+@app.post("/api/settings/email/test")
+async def test_email_connection(
+    request: Optional[EmailTestRequest] = None,
+    current_user: Dict = Depends(get_current_user),
+):
+    """Send a test email using the logged-in customer's saved email settings."""
+    target_email = (request.to_email if request and request.to_email else current_user["email"]).strip()
+    sender_profile = _sender_profile_for_user(current_user)
+    res = _dispatch_cadence_email(
+        to_email=target_email,
+        subject="Test Email Connection — Lead Generation Platform",
+        body=(
+            f"Hello {sender_profile['sender_name']},\n\n"
+            f"Your outbound email settings are connected and ready for live prospecting!\n\n"
+            f"Company: {sender_profile['sender_company'] or 'Your Workspace'}\n"
+        ),
+        user_id=current_user["id"],
+        allow_simulation=False,
+    )
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Email test failed")
+    return {
+        "status": "success",
+        "message": f"Test email sent to {target_email} via {res.get('provider')}",
+        "provider": res.get("provider"),
+    }
 
 
 @app.post("/api/cadence/draft-single")
@@ -4348,8 +4785,20 @@ async def generate_single_lead_draft(
         custom_instructions=request.custom_instructions or "",
         sender_name=sender_profile["sender_name"],
         sender_company=sender_profile["sender_company"],
-        engagement_model=request.engagement_model or request.lead.get("engagement_model"),
+        engagement_model=(
+            request.engagement_model
+            or request.lead.get("engagement_model")
+            or sender_profile.get("engagement_model")
+        ),
     )
+    if sender_profile.get("booking_link") and sender_profile["booking_link"] not in (draft.get("body") or ""):
+        body_text = draft.get("body") or ""
+        if "Best regards," in body_text:
+            draft["body"] = body_text.replace(
+                "Best regards,",
+                f"Feel free to grab a convenient slot directly: {sender_profile['booking_link']}\n\nBest regards,",
+                1,
+            )
     return {"status": "success", "draft": draft}
 
 
@@ -4461,7 +4910,7 @@ else:
 
 if __name__ == "__main__":
     import uvicorn
+    port = int(os.getenv("PORT", 8000))
     logger.info("🚀 Starting Lead Generation Tool - Unified Frontend + Backend")
-    logger.info("📊 Access the full app at: http://localhost:8000")
-    logger.info("📚 API documentation at: http://localhost:8000/docs")
-    uvicorn.run("api.main:app", host="0.0.0.0", port=8000, reload=True)
+    logger.info(f"📊 Access the full app at: http://0.0.0.0:{port}")
+    uvicorn.run("api.main:app", host="0.0.0.0", port=port, reload=os.getenv("RELOAD", "false").lower() == "true")

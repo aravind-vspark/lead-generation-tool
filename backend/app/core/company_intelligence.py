@@ -21,7 +21,9 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
 
-DEFAULT_DB_PATH = os.getenv("COMPANY_INTELLIGENCE_DB", "users.db")
+from backend.app.core.db_paths import USERS_DB_PATH
+
+DEFAULT_DB_PATH = os.getenv("COMPANY_INTELLIGENCE_DB", USERS_DB_PATH)
 COMPANY_INTELLIGENCE_VERSION = "2026.08.14"
 COMPANY_PROFILE_FRESHNESS_DAYS = int(os.getenv("COMPANY_PROFILE_FRESHNESS_DAYS", "30"))
 

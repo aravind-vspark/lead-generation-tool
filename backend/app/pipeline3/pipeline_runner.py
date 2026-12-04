@@ -25,9 +25,11 @@ from backend.app.pipeline3.intent_scoring_engine import IntentScoringEngine
 from backend.app.pipeline3.social_intent_analyzer import SocialIntentAnalyzer
 from backend.app.revenue_intelligence import LeadGraphStore, normalize_pipeline3_lead
 
+from backend.app.core.db_paths import P3_SEEN_LEADS_PATH, P3_QUERY_CACHE_PATH
+
 BASE_DIR = Path(__file__).parent
-SEEN_LEADS_FILE = BASE_DIR / "seen_leads.json"
-QUERY_CACHE_FILE = BASE_DIR / "query_cache.json"
+SEEN_LEADS_FILE = P3_SEEN_LEADS_PATH
+QUERY_CACHE_FILE = P3_QUERY_CACHE_PATH
 
 MAX_LEADS_TO_SCORE = int(os.getenv("MAX_LEADS_TO_SCORE", "80"))
 MAX_LEADS_TO_ENRICH = int(os.getenv("MAX_P3_LEADS_TO_ENRICH", os.getenv("MAX_LEADS_TO_ENRICH", "50")))

@@ -35,9 +35,11 @@ from scoring.title_confidence import calculate_title_match_score
 
 logger = logging.getLogger(__name__)
 
+from backend.app.core.db_paths import P1_DOMAIN_CACHE_PATH
+
 APOLLO_BASE_URL = "https://api.apollo.io/api/v1"
 SERPAPI_ENDPOINT = "https://serpapi.com/search.json"
-P1_CACHE_FILE = Path(REPO_ROOT) / "pipeline1_domain_cache.json"
+P1_CACHE_FILE = P1_DOMAIN_CACHE_PATH
 P1_CACHE_TTL_SECONDS = int(os.getenv("P1_DOMAIN_CACHE_TTL_SECONDS", str(30 * 24 * 60 * 60)))
 
 

@@ -39,11 +39,12 @@ from backend.app.core.email_validation import EmailValidator, EmailStatus
 
 # ── LLM for email composition ───────────────────────────────────────────
 from backend.app.core.llm_config import get_llm
+from backend.app.core.db_paths import DRAFTS_STORAGE_DIR
 
 
 # ── Constants ────────────────────────────────────────────────────────────
-DRAFTS_DIR = Path(__file__).parent / "email_drafts"
-DRAFTS_DIR.mkdir(exist_ok=True)
+DRAFTS_DIR = DRAFTS_STORAGE_DIR
+LEGACY_DRAFTS_DIR = Path(__file__).parent / "email_drafts"
 
 
 # ── Data classes ─────────────────────────────────────────────────────────
@@ -101,7 +102,7 @@ class OutreachEmailGenerator:
     """
 
     def __init__(self, sender_name: str = None, sender_company: str = None,
-                 sender_value_prop: str = None):
+                 sender_value_prop: str = None, booking_link: str = None):
         self.sender_name = self._clean_sender_name(
             sender_name or os.getenv("SENDER_NAME", "")
         )
@@ -110,8 +111,9 @@ class OutreachEmailGenerator:
         )
         self.sender_value_prop = sender_value_prop or os.getenv(
             "SENDER_VALUE_PROP",
-            "helping companies generate high-quality leads using AI-powered tools",
+            "helping companies generate high-quality leads and streamline operations",
         )
+        self.booking_link = (booking_link or "").strip()
         try:
             self.llm = get_llm("groq", task="writing")
             self.llm_available = True
@@ -220,7 +222,7 @@ class OutreachEmailGenerator:
         return value
 
     def _signature(self) -> str:
-        sender_name = self.sender_name or "Aravind"
+        sender_name = self.sender_name or "Sales Team"
         if self.sender_company:
             return f"Best,\n{sender_name}\n{self.sender_company}"
         return f"Best,\n{sender_name}"
@@ -264,6 +266,11 @@ class OutreachEmailGenerator:
         if self.sender_company:
             sender_label = f"{sender_label} from {self.sender_company}"
         signoff = self._signature()
+        cta_instruction = (
+            f'End with a soft CTA inviting them to book a 15-min call or use: {self.booking_link}'
+            if self.booking_link else
+            'End with a soft CTA (e.g. "Would a quick 15-min call next week make sense?").'
+        )
 
         committee_guidance = ""
         if buying_committee_role == "economic_buyer":
@@ -298,7 +305,7 @@ RULES:
 - Subject line: max 8 words, curiosity-driven, NO spam words (free, guaranteed, act now).
 - Opening line must reference one source-backed detail from the recipient, company context, or signal above. Never start with "I hope this email finds you well".
 - Do not present inferred classifications as verified facts; phrase them naturally as context when useful.
-- Body: 2-3 short paragraphs. Conversational, not salesy. End with a soft CTA (e.g. "Would a quick 15-min call next week make sense?").
+- Body: 2-3 short paragraphs. Conversational, not salesy. {cta_instruction}
 - Do NOT include any placeholder brackets like [Your Name].
 - Include a greeting and sign off exactly as:
 {signoff}
@@ -377,13 +384,19 @@ BODY:
     def _fallback_email(self, name, title, company, icp_topic, buying_committee_role="", committee_context=""):
         first_name = str(name or "there").split()[0]
         topic_ref = icp_topic or "improving your workflow"
+        sender_org = self.sender_company or "Our team"
+        cta_line = (
+            f"Would a brief 15-minute chat next week make sense? You can also grab a slot directly here: {self.booking_link}"
+            if self.booking_link else
+            "Would a brief 15-minute call next week make sense?"
+        )
         if buying_committee_role == "economic_buyer":
             subject = f"Scaling {topic_ref} at {company}" if company else f"Quick question regarding {topic_ref}"
             body = (
                 f"Hi {first_name},\n\n"
-                f"Noticed your team has recently been exploring solutions around {topic_ref}.\n\n"
-                f"At {self.sender_company}, we partner with leadership to drive measurable outcomes and accelerate {topic_ref}. "
-                f"Would a brief 10-minute chat next week make sense to see how we compare?\n\n"
+                f"Noticed your team has been prioritizing initiatives around {topic_ref}.\n\n"
+                f"At {sender_org}, we focus on {self.sender_value_prop}. "
+                f"{cta_line}\n\n"
                 f"{self._signature()}"
             )
         else:
@@ -393,8 +406,8 @@ BODY:
             body = (
                 f"Hi {first_name},\n\n"
                 f"{title_ref}{company_ref}, I thought you might be interested in how "
-                f"{self.sender_company} is helping teams with {topic_ref}.\n\n"
-                f"Would a brief 15-minute call next week work for you?\n\n"
+                f"{sender_org} helps teams with {topic_ref} ({self.sender_value_prop}).\n\n"
+                f"{cta_line}\n\n"
                 f"{self._signature()}"
             )
         return {"subject": subject, "body": body}
@@ -495,6 +508,8 @@ def draft_emails(
     pipeline_source: str = "",
     sender_name: str = "",
     sender_company: str = "",
+    sender_value_prop: str = "",
+    booking_link: str = "",
 ) -> Dict:
     """
     Generate personalised draft emails for each lead from ANY pipeline.
@@ -513,6 +528,8 @@ def draft_emails(
     generator = OutreachEmailGenerator(
         sender_name=sender_name,
         sender_company=sender_company,
+        sender_value_prop=sender_value_prop,
+        booking_link=booking_link,
     )
     validator = EmailValidator()
     strict_validation = os.getenv("EMAIL_DRAFT_STRICT_VALIDATION", "false").lower() in {"1", "true", "yes"}
@@ -622,13 +639,23 @@ def draft_emails(
 
 def list_draft_files() -> List[str]:
     """Return all draft batch files (newest first)."""
-    files = sorted(DRAFTS_DIR.glob("*.json"), key=os.path.getmtime, reverse=True)
+    files = list(DRAFTS_DIR.glob("*.json"))
+    if LEGACY_DRAFTS_DIR.exists() and LEGACY_DRAFTS_DIR.resolve() != DRAFTS_DIR.resolve():
+        existing_stems = {f.stem for f in files}
+        for legacy_file in LEGACY_DRAFTS_DIR.glob("*.json"):
+            if legacy_file.stem not in existing_stems:
+                files.append(legacy_file)
+    files.sort(key=os.path.getmtime, reverse=True)
     return [f.stem for f in files]
 
 
 def load_drafts(file_id: str) -> List[dict]:
     """Load drafts from a specific batch file."""
     path = DRAFTS_DIR / f"{file_id}.json"
+    if not path.exists() and LEGACY_DRAFTS_DIR.exists():
+        legacy_path = LEGACY_DRAFTS_DIR / f"{file_id}.json"
+        if legacy_path.exists():
+            path = legacy_path
     if not path.exists():
         return []
     with open(path, "r", encoding="utf-8") as f:
@@ -657,8 +684,8 @@ def update_draft(file_id: str, draft_id: str,
     return {"error": "Draft not found"}
 
 
-def send_draft(file_id: str, draft_id: str) -> dict:
-    """Send a single draft email via Gmail SMTP. Updates status on disk."""
+def send_draft(file_id: str, draft_id: str, custom_sender_func=None) -> dict:
+    """Send a single draft email via user's configured provider or SMTP fallback."""
     drafts = load_drafts(file_id)
     target = None
     for d in drafts:
@@ -675,19 +702,26 @@ def send_draft(file_id: str, draft_id: str) -> dict:
     if not target.get("to_email"):
         return {"success": False, "error": "No recipient email"}
 
-    sender = EmailSenderTool()
-    sender_name = os.getenv("SENDER_NAME", os.getenv("GMAIL_EMAIL", os.getenv("SMTP_FROM_NAME", "Sales Team")))
-
     try:
-        dispatch_res = sender.send_outreach(
-            to_email=target["to_email"],
-            subject=target["subject"],
-            body=target["body"],
-            lead_metadata=target,
-            from_name=sender_name,
-        )
+        if custom_sender_func is not None:
+            dispatch_res = custom_sender_func(
+                to_email=target["to_email"],
+                subject=target["subject"],
+                body=target["body"],
+                lead_metadata=target,
+            )
+        else:
+            sender = EmailSenderTool()
+            sender_name = os.getenv("SENDER_NAME", os.getenv("GMAIL_EMAIL", os.getenv("SMTP_FROM_NAME", "Sales Team")))
+            dispatch_res = sender.send_outreach(
+                to_email=target["to_email"],
+                subject=target["subject"],
+                body=target["body"],
+                lead_metadata=target,
+                from_name=sender_name,
+            )
 
-        if dispatch_res.get("success"):
+        if dispatch_res.get("success") or dispatch_res.get("status") == "sent":
             target["status"] = "sent"
             target["sent_at"] = datetime.now().isoformat()
             target["provider_used"] = dispatch_res.get("provider", "unknown")
@@ -707,7 +741,7 @@ def send_draft(file_id: str, draft_id: str) -> dict:
         return {"success": False, "error": str(exc)}
 
 
-def send_all_drafts(file_id: str, delay: float = 1.0) -> dict:
+def send_all_drafts(file_id: str, delay: float = 1.0, custom_sender_func=None) -> dict:
     """Send ALL unsent drafts in a batch. Returns summary."""
     drafts = load_drafts(file_id)
     sent = 0
@@ -718,7 +752,7 @@ def send_all_drafts(file_id: str, delay: float = 1.0) -> dict:
         if d["status"] != "draft":
             skipped += 1
             continue
-        result = send_draft(file_id, d["id"])
+        result = send_draft(file_id, d["id"], custom_sender_func=custom_sender_func)
         if result.get("success"):
             sent += 1
         else:

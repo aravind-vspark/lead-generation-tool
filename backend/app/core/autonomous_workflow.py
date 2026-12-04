@@ -22,8 +22,10 @@ from statistics import mean
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 
+from backend.app.core.db_paths import USERS_DB_PATH
+
 WORKFLOW_VERSION = "2026.06.19"
-DEFAULT_DB_PATH = os.getenv("AUTONOMOUS_WORKFLOW_DB", "users.db")
+DEFAULT_DB_PATH = os.getenv("AUTONOMOUS_WORKFLOW_DB", USERS_DB_PATH)
 
 STAGE_ORDER = [
     ("generate_leads", "Generate leads"),

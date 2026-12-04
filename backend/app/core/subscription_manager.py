@@ -11,6 +11,7 @@ from typing import Dict, Optional, List
 from enum import Enum
 
 from backend.app.core import config
+from backend.app.core.db_paths import USERS_DB_PATH
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 class SubscriptionTier(str, Enum):
     """Available subscription tiers"""
+    STARTER = "starter"
     ALPHA = "alpha"
     BETA = "beta"
 
@@ -31,6 +33,21 @@ class SubscriptionStatus(str, Enum):
 
 
 TIER_CONFIG = {
+    "starter": {
+        "name": "STARTER TRIAL",
+        "price": 0,
+        "monthly_email_limit": 50,
+        "daily_batch_size": 15,
+        "pipelines_enabled": [1, 2],
+        "features": {
+            "pipeline_1": True,
+            "pipeline_2": True,
+            "pipeline_3": False,
+            "advanced_analytics": False,
+            "priority_support": False,
+            "lead_prioritization": True
+        }
+    },
     "alpha": {
         "name": "ALPHA TIER",
         "price": 799,
@@ -74,7 +91,7 @@ def get_db_connection():
 def _sync_user_subscription_tier(user_id: int, tier: str):
     """Keep the auth user row in sync with the billing subscription tier."""
     try:
-        with sqlite3.connect("users.db") as conn:
+        with sqlite3.connect(USERS_DB_PATH) as conn:
             cursor = conn.cursor()
             cursor.execute(
                 "UPDATE users SET subscription_tier = ? WHERE id = ?",

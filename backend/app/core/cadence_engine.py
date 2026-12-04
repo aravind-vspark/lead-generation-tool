@@ -24,9 +24,11 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend.app.core.db_paths import USERS_DB_PATH
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_DB_PATH = os.getenv("CADENCE_DB_PATH", "users.db")
+DEFAULT_DB_PATH = os.getenv("CADENCE_DB_PATH", USERS_DB_PATH)
 
 
 # ── Database Initialization ──────────────────────────────────────────────

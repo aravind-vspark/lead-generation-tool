@@ -70,7 +70,7 @@ async def subscribe(user_id: int, subscription_tier: str, background_tasks=None)
         logger.info(f"📝 Creating subscription for user {user_id}: {subscription_tier}")
         
         # Validate tier
-        if subscription_tier not in ["alpha", "beta"]:
+        if subscription_tier not in ["starter", "alpha", "beta", "premium"]:
             raise HTTPException(status_code=400, detail="Invalid subscription tier")
         
         # Create subscription
@@ -122,7 +122,7 @@ async def upgrade_subscription(request: UpgradeRequest = Body(...)):
         
         logger.info(f"🔄 Changing user {user_id} subscription to {new_tier}")
         
-        if new_tier not in ["alpha", "beta"]:
+        if new_tier not in ["starter", "alpha", "beta", "premium"]:
             raise HTTPException(status_code=400, detail="Invalid tier")
         
         sub = subscription_manager.upgrade_subscription(user_id, new_tier)

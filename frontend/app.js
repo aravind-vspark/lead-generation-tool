@@ -1,6 +1,6 @@
 // Lead Generation App - Frontend JavaScript
 
-// API Configuration - Automatically detects environment
+// API Configuration - Automatically detects environment (local or Render/custom domain)
 const API_BASE_URL = (() => {
     const hostname = window.location.hostname;
     const params = new URLSearchParams(window.location.search);
@@ -14,14 +14,12 @@ const API_BASE_URL = (() => {
         return 'http://localhost:8000/api';
     }
     
-    // Production - Update this with your actual backend URL
-    // Option 1: Same domain (if backend and frontend on same server)
-    if (window.location.origin.includes('your-domain.com')) {
+    // Production same-origin deployment (Render unified backend + frontend or custom domain)
+    if (window.location.origin && window.location.origin.startsWith('http')) {
         return window.location.origin + '/api';
     }
     
-    // Option 2: Separate backend domain (most common for modern deployments)
-    return 'https://your-backend-api.onrender.com/api';  // UPDATE THIS!
+    return '/api';
 })();
 
 console.log('API Base URL:', API_BASE_URL);  // Debug log
@@ -82,6 +80,7 @@ function showPage(pageName) {
     switch(pageName) {
         case 'dashboard':
             loadDashboardStats();
+            loadOnboardingChecklist();
             break;
         case 'campaigns':
             loadCampaigns();
@@ -95,7 +94,11 @@ function showPage(pageName) {
         case 'leads':
             loadLeads();
             break;
+        case 'generate':
+            preloadHybridFromProfile();
+            break;
         case 'settings':
+            loadWorkspaceProfile();
             loadSubscriptionStatus();
             loadEmailSettings();
             break;
@@ -186,10 +189,10 @@ document.getElementById('registerForm').addEventListener('submit', async (e) => 
         localStorage.setItem('authToken', authToken);
         localStorage.setItem('currentUser', JSON.stringify(currentUser));
         
-        showToast('Account created successfully!', 'success');
+        showToast('Account created! Your Free Starter workspace is ready.', 'success');
         
-        // Show subscription page for new users
-        showSubscriptionPage();
+        // Enter dashboard directly on Starter tier
+        await checkSubscriptionAndProceed();
     } catch (error) {
         showToast(error.message || 'Registration failed', 'error');
     } finally {
@@ -200,7 +203,27 @@ document.getElementById('registerForm').addEventListener('submit', async (e) => 
 // ==================== SUBSCRIPTION FLOW ====================
 
 function hasActiveSubscriptionTier(tier) {
-    return ['alpha', 'beta', 'premium'].includes(String(tier || '').toLowerCase());
+    return ['starter', 'alpha', 'beta', 'premium'].includes(String(tier || '').toLowerCase());
+}
+
+async function startStarterTrial() {
+    if (!currentUser || !authToken) {
+        showToast('Please sign in first', 'error');
+        return;
+    }
+    showLoading();
+    try {
+        const res = await apiRequest(`/subscribe?user_id=${currentUser.id}&subscription_tier=starter`, {
+            method: 'POST'
+        });
+        persistCurrentUserAndSubscription(res.user || currentUser, res.subscription);
+        showToast('Starter Trial activated! Welcome to your workspace.', 'success');
+        showDashboard();
+    } catch (err) {
+        showToast('Could not activate Starter Trial: ' + err.message, 'error');
+    } finally {
+        hideLoading();
+    }
 }
 
 function persistCurrentUserAndSubscription(user, subscription = null) {
@@ -601,18 +624,18 @@ async function loadSubscriptionStatus() {
         if (response.ok && data.subscription) {
             persistCurrentUserAndSubscription(data.user || currentUser, data.subscription);
             const sub = data.subscription;
-            const tierPrice = sub.tier === 'alpha' ? 799 : 999;
+            const tierPrice = sub.tier === 'starter' ? 0 : (sub.tier === 'alpha' ? 799 : 999);
             
             // Update current tier display
-            document.getElementById('currentTierDisplay').textContent = sub.tier.toUpperCase() + ' TIER';
-            document.getElementById('currentPriceDisplay').textContent = `$${tierPrice}`;
+            document.getElementById('currentTierDisplay').textContent = (sub.tier === 'starter' ? 'STARTER TRIAL' : sub.tier.toUpperCase() + ' TIER');
+            document.getElementById('currentPriceDisplay').textContent = tierPrice === 0 ? 'Free ($0)' : `$${tierPrice}`;
             document.getElementById('subStatus').textContent = sub.status === 'active' ? '✅ Active' : '⏸️ ' + sub.status;
             document.getElementById('subEmailLimit').textContent = sub.monthly_email_limit.toLocaleString();
             document.getElementById('subExpires').textContent = new Date(sub.expires_at).toLocaleDateString();
             
             // Update pipeline status
-            document.getElementById('pipelineStatus1').textContent = `✅ Pipeline 1: ${sub.pipeline_1_enabled ? '5 Quality Leads' : 'Disabled'}`;
-            document.getElementById('pipelineStatus2').textContent = `✅ Pipeline 2: ${sub.pipeline_2_enabled ? '400-500 Volume Leads' : 'Disabled'}`;
+            document.getElementById('pipelineStatus1').textContent = `✅ Pipeline 1: ${sub.pipeline_1_enabled ? 'Quality Verified Leads Enabled' : 'Disabled'}`;
+            document.getElementById('pipelineStatus2').textContent = `✅ Pipeline 2: ${sub.pipeline_2_enabled ? 'Volume ABM Leads Enabled' : 'Disabled'}`;
             
             const p3Row = document.getElementById('pipeline3Row');
             if (sub.pipeline_3_enabled) {
@@ -625,7 +648,14 @@ async function loadSubscriptionStatus() {
             const alphaPlanBtn = document.getElementById('alphaPlanBtn');
             const betaPlanBtn = document.getElementById('betaPlanBtn');
             
-            if (sub.tier === 'alpha') {
+            if (sub.tier === 'starter') {
+                alphaPlanBtn.textContent = 'UPGRADE TO ALPHA';
+                alphaPlanBtn.disabled = false;
+                alphaPlanBtn.style.background = 'var(--primary-green)';
+                betaPlanBtn.textContent = 'UPGRADE TO BETA';
+                betaPlanBtn.disabled = false;
+                betaPlanBtn.style.background = 'var(--accent-orange)';
+            } else if (sub.tier === 'alpha') {
                 alphaPlanBtn.textContent = '✓ CURRENT PLAN';
                 alphaPlanBtn.disabled = true;
                 alphaPlanBtn.style.background = 'var(--text-secondary)';
@@ -694,33 +724,176 @@ async function changeSubscriptionTier(newTier) {
     }
 }
 
+// ==================== WORKSPACE PROFILE & ONBOARDING ====================
+
+window.cachedWorkspaceProfile = null;
+
+async function loadWorkspaceProfile() {
+    try {
+        const res = await apiRequest('/settings/profile');
+        const p = res?.profile || {};
+        window.cachedWorkspaceProfile = p;
+        if (p.engagement_model) {
+            window.currentEngagementModel = p.engagement_model;
+        }
+        if (document.getElementById('wpCompanyName')) {
+            document.getElementById('wpCompanyName').value = p.company_name || '';
+            document.getElementById('wpWebsiteUrl').value = p.website_url || '';
+            document.getElementById('wpEngagementModel').value = p.engagement_model || 'custom_engineering';
+            document.getElementById('wpBookingLink').value = p.booking_link || '';
+            document.getElementById('wpValueProposition').value = p.value_proposition || '';
+            document.getElementById('wpTargetLocations').value = p.target_locations || '';
+
+            document.getElementById('wpApolloPreview').textContent = p.has_apollo_key ? `(Saved: ${p.apollo_key_preview})` : '';
+            document.getElementById('wpSerperPreview').textContent = p.has_serper_key ? `(Saved: ${p.serper_key_preview})` : '';
+            document.getElementById('wpOpenaiPreview').textContent = p.has_openai_key ? `(Saved: ${p.openai_key_preview})` : '';
+            document.getElementById('wpGroqPreview').textContent = p.has_groq_key ? `(Saved: ${p.groq_key_preview})` : '';
+        }
+    } catch (err) {
+        console.warn('Workspace profile load skipped:', err.message);
+    }
+}
+
+document.getElementById('workspaceProfileForm')?.addEventListener('submit', async function(e) {
+    e.preventDefault();
+    showLoading();
+    try {
+        const payload = {
+            company_name: document.getElementById('wpCompanyName')?.value?.trim() || '',
+            website_url: document.getElementById('wpWebsiteUrl')?.value?.trim() || '',
+            engagement_model: document.getElementById('wpEngagementModel')?.value || 'custom_engineering',
+            booking_link: document.getElementById('wpBookingLink')?.value?.trim() || '',
+            value_proposition: document.getElementById('wpValueProposition')?.value?.trim() || '',
+            target_locations: document.getElementById('wpTargetLocations')?.value?.trim() || '',
+            apollo_api_key: document.getElementById('wpApolloKey')?.value?.trim() || null,
+            serper_api_key: document.getElementById('wpSerperKey')?.value?.trim() || null,
+            openai_api_key: document.getElementById('wpOpenaiKey')?.value?.trim() || null,
+            groq_api_key: document.getElementById('wpGroqKey')?.value?.trim() || null,
+        };
+        await apiRequest('/settings/profile', {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        });
+        window.currentEngagementModel = payload.engagement_model;
+        window.cachedWorkspaceProfile = payload;
+        showToast('Workspace profile saved! AI drafts & Hybrid ICP will use your company context.', 'success');
+        await loadWorkspaceProfile();
+    } catch (err) {
+        showToast('Failed to save workspace profile: ' + err.message, 'error');
+    } finally {
+        hideLoading();
+    }
+});
+
+async function preloadHybridFromProfile() {
+    if (!window.cachedWorkspaceProfile) {
+        await loadWorkspaceProfile();
+    }
+    const p = window.cachedWorkspaceProfile;
+    if (!p) return;
+    const briefEl = document.getElementById('hybridCapabilityBrief');
+    const urlEl = document.getElementById('hybridWebsiteUrl');
+    const modelEl = document.getElementById('hybridEngagementModel');
+    const locEl = document.getElementById('hybridLocations');
+    if (briefEl && !briefEl.value && p.value_proposition) briefEl.value = p.value_proposition;
+    if (urlEl && !urlEl.value && p.website_url) urlEl.value = p.website_url;
+    if (modelEl && p.engagement_model) modelEl.value = p.engagement_model;
+    if (locEl && !locEl.value && p.target_locations) locEl.value = p.target_locations;
+}
+
+async function loadOnboardingChecklist() {
+    const card = document.getElementById('dashboardOnboardingChecklist');
+    if (!card) return;
+    try {
+        const res = await apiRequest('/settings/onboarding-status');
+        const steps = res?.steps || {};
+        const count = res?.completed_count || 0;
+        const total = res?.total_steps || 3;
+        if (count >= total) {
+            card.style.display = 'none';
+            return;
+        }
+        card.style.display = 'block';
+        const countEl = document.getElementById('onboardingProgressCount');
+        if (countEl) countEl.textContent = count;
+
+        const updateStepIcon = (id, done) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.className = done ? 'fas fa-check-circle' : 'far fa-circle';
+            el.style.color = done ? '#52b788' : 'var(--text-muted)';
+        };
+        updateStepIcon('onboardIconProfile', !!steps.profile_configured);
+        updateStepIcon('onboardIconEmail', !!steps.email_configured);
+        updateStepIcon('onboardIconLeads', !!steps.first_leads_generated);
+    } catch (err) {
+        console.warn('Onboarding status check skipped:', err.message);
+    }
+}
+
+async function testEmailConnection() {
+    const btn = document.getElementById('btnTestEmailConnection');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Testing...';
+    }
+    try {
+        const res = await apiRequest('/settings/email/test', {
+            method: 'POST',
+            body: JSON.stringify({})
+        });
+        showToast(res.message || 'Test email sent! Check your inbox.', 'success');
+    } catch (err) {
+        showToast('Email test failed: ' + err.message, 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-paper-plane"></i> Send Test Email';
+        }
+    }
+}
+
 // Load email settings
 async function loadEmailSettings() {
     try {
         const settings = await apiRequest('/settings/email');
         
-        // Show company domain availability
+        // Show company domain availability cleanly
         if (settings.company_domain_available !== undefined) {
-            document.getElementById('companyDomainDisplay').textContent = settings.company_domain;
+            document.getElementById('companyDomainDisplay').textContent = settings.company_domain || 'yourcompany.com';
+            const companyRadioLabel = document.getElementById('emailModeCompany')?.closest('label');
             if (!settings.company_domain_available) {
                 document.getElementById('emailModeCompany').disabled = true;
-                document.getElementById('emailModeHelp').innerHTML = '<i class="fas fa-exclamation-triangle"></i> Company domain not configured. Contact admin or use personal email.';
-                document.getElementById('emailModeHelp').style.color = 'var(--accent-orange)';
+                if (companyRadioLabel) companyRadioLabel.style.display = 'none';
+                document.getElementById('emailModePersonal').checked = true;
+                document.getElementById('emailModeHelp').innerHTML = 'Connect your own Gmail App Password, Custom SMTP, or SendGrid account to send live outreach.';
+                document.getElementById('emailModeHelp').style.color = 'var(--text-secondary)';
+            } else if (companyRadioLabel) {
+                companyRadioLabel.style.display = 'flex';
             }
         }
         
         if (settings.configured) {
             // Set email mode
-            if (settings.email_mode === 'company_domain') {
+            if (settings.email_mode === 'company_domain' && settings.company_domain_available) {
                 document.getElementById('emailModeCompany').checked = true;
                 document.getElementById('userEmailPrefix').value = settings.user_email_prefix || '';
                 document.getElementById('fromNameCompany').value = settings.from_name || '';
                 document.getElementById('companyDomainDisplay').textContent = settings.company_domain;
             } else {
                 document.getElementById('emailModePersonal').checked = true;
-                document.getElementById('emailProvider').value = settings.provider;
-                document.getElementById('fromEmail').value = settings.from_email;
+                document.getElementById('emailProvider').value = settings.provider || '';
+                document.getElementById('fromEmail').value = settings.from_email || '';
                 document.getElementById('fromName').value = settings.from_name || '';
+                if (settings.smtp_host && document.getElementById('smtpHost')) {
+                    document.getElementById('smtpHost').value = settings.smtp_host;
+                }
+                if (settings.smtp_port && document.getElementById('smtpPort')) {
+                    document.getElementById('smtpPort').value = settings.smtp_port;
+                }
+                if (settings.smtp_username && document.getElementById('smtpUsername')) {
+                    document.getElementById('smtpUsername').value = settings.smtp_username;
+                }
                 if (settings.smartlead_api_key && document.getElementById('smartleadApiKey')) {
                     document.getElementById('smartleadApiKey').value = settings.smartlead_api_key;
                 }
@@ -736,7 +909,7 @@ async function loadEmailSettings() {
             }
             
             // Trigger mode change to show correct sections
-            document.querySelector('input[name="emailMode"]:checked').dispatchEvent(new Event('change'));
+            document.querySelector('input[name="emailMode"]:checked')?.dispatchEvent(new Event('change'));
         }
     } catch (error) {
         console.error('Failed to load email settings:', error);
@@ -2124,7 +2297,12 @@ async function sendLeadCadenceNow() {
             })
         });
         
-        showToast(`Email dispatched to ${currentOutreachLead.email}! Enrolled in automated follow-up cadence.`, 'success');
+        const sendDetails = response?.send_details || {};
+        if (sendDetails.simulated) {
+            showToast(`Cadence enrolled for ${currentOutreachLead.email} (Simulated — connect Gmail/SMTP/SendGrid in Settings for live sending).`, 'warning');
+        } else {
+            showToast(`Live email sent to ${currentOutreachLead.email}! Enrolled in automated follow-up cadence.`, 'success');
+        }
         closeLeadOutreachModal();
     } catch (err) {
         showToast('Failed to send outreach: ' + err.message, 'error');
