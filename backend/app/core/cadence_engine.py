@@ -531,10 +531,12 @@ def record_lead_conversion(
     outcome: str = "meeting_booked",
     meeting_time: str = "",
     notes: str = "",
+    user_id: Optional[int] = None,
     db_path: str = DEFAULT_DB_PATH,
 ) -> Dict[str, Any]:
     """
     Halts all future cadence emails and calls once lead agrees to meet or converts!
+    Enforces user_id ownership and writes opt_out emails into the suppression list.
     """
     init_cadence_db(db_path)
     clean_email = (lead_email or "").strip().lower()
@@ -545,20 +547,38 @@ def record_lead_conversion(
     
     is_meeting = outcome in {"meeting_booked", "interested", "won"}
     new_status = "converted" if is_meeting else ("opted_out" if outcome == "opt_out" else "paused")
-    
-    cursor.execute("""
-        UPDATE cadence_leads
-        SET status = ?,
-            meeting_booked = ?,
-            meeting_time = ?,
-            cadence_step = 4,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE LOWER(email) = ?
-    """, (new_status, 1 if is_meeting else 0, meeting_time, clean_email))
+
+    if user_id is not None:
+        cursor.execute("""
+            UPDATE cadence_leads
+            SET status = ?,
+                meeting_booked = ?,
+                meeting_time = ?,
+                cadence_step = 4,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE LOWER(email) = ? AND user_id = ?
+        """, (new_status, 1 if is_meeting else 0, meeting_time, clean_email, int(user_id)))
+    else:
+        cursor.execute("""
+            UPDATE cadence_leads
+            SET status = ?,
+                meeting_booked = ?,
+                meeting_time = ?,
+                cadence_step = 4,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE LOWER(email) = ?
+        """, (new_status, 1 if is_meeting else 0, meeting_time, clean_email))
     
     updated_count = cursor.rowcount
     conn.commit()
     conn.close()
+
+    if outcome == "opt_out" and clean_email:
+        try:
+            from backend.app.core.governance import add_suppression
+            add_suppression(email=clean_email, user_id=user_id, reason="opt_out", source="cadence_conversion", db_path=db_path)
+        except Exception as exc:
+            logger.warning(f"Could not sync cadence opt_out to suppression list: {exc}")
     
     return {
         "email": clean_email,

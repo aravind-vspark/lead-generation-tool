@@ -101,6 +101,7 @@ function showPage(pageName) {
             loadWorkspaceProfile();
             loadSubscriptionStatus();
             loadEmailSettings();
+            loadObservabilityAndSuppressions();
             break;
     }
 }
@@ -895,16 +896,25 @@ async function loadEmailSettings() {
                     document.getElementById('smtpUsername').value = settings.smtp_username;
                 }
                 if (settings.smartlead_api_key && document.getElementById('smartleadApiKey')) {
-                    document.getElementById('smartleadApiKey').value = settings.smartlead_api_key;
+                    document.getElementById('smartleadApiKey').placeholder = `Saved: ${settings.smartlead_api_key}`;
                 }
                 if (settings.smartlead_campaign_id && document.getElementById('smartleadCampaignId')) {
                     document.getElementById('smartleadCampaignId').value = settings.smartlead_campaign_id;
                 }
                 if (settings.instantly_api_key && document.getElementById('instantlyApiKey')) {
-                    document.getElementById('instantlyApiKey').value = settings.instantly_api_key;
+                    document.getElementById('instantlyApiKey').placeholder = `Saved: ${settings.instantly_api_key}`;
                 }
                 if (settings.instantly_campaign_id && document.getElementById('instantlyCampaignId')) {
                     document.getElementById('instantlyCampaignId').value = settings.instantly_campaign_id;
+                }
+                if (settings.gmail_app_password_preview && document.getElementById('gmailAppPassword')) {
+                    document.getElementById('gmailAppPassword').placeholder = `Saved: ${settings.gmail_app_password_preview}`;
+                }
+                if (settings.sendgrid_api_key_preview && document.getElementById('sendgridApiKey')) {
+                    document.getElementById('sendgridApiKey').placeholder = `Saved: ${settings.sendgrid_api_key_preview}`;
+                }
+                if (settings.smtp_password_preview && document.getElementById('smtpPassword')) {
+                    document.getElementById('smtpPassword').placeholder = `Saved: ${settings.smtp_password_preview}`;
                 }
             }
             
@@ -1024,15 +1034,15 @@ async function loadCampaigns() {
             <div class="campaign-card">
                 <div class="campaign-header">
                     <div class="campaign-title">
-                        <h3>${campaign.name}</h3>
-                        <p>Created: ${new Date(campaign.created_at).toLocaleDateString()}</p>
+                        <h3>${escapeHtml(campaign.name || 'Untitled Campaign')}</h3>
+                        <p>Created: ${escapeHtml(new Date(campaign.created_at).toLocaleDateString())}</p>
                     </div>
-                    <span class="campaign-status status-${campaign.status}">${campaign.status}</span>
+                    <span class="campaign-status status-${escapeAttr(campaign.status || 'draft')}">${escapeHtml(campaign.status || 'draft')}</span>
                 </div>
                 <div class="campaign-details">
                     <div class="detail-item">
                         <i class="fas fa-users"></i>
-                        <span>${campaign.leads_count} leads</span>
+                        <span>${Number(campaign.leads_count || 0)} leads</span>
                     </div>
                 </div>
             </div>
@@ -1086,14 +1096,14 @@ function viewEmailPreview(leadId) {
                     </h2>
                     <div style="margin-bottom: 20px;">
                         <strong style="color: var(--accent-yellow);">To:</strong> 
-                        <span style="color: var(--text-primary);">${lead.email}</span>
+                        <span style="color: var(--text-primary);">${escapeHtml(lead.email || '')}</span>
                     </div>
                     <div style="margin-bottom: 20px;">
                         <strong style="color: var(--accent-yellow);">Subject:</strong> 
-                        <span style="color: var(--text-primary);">${lead.email_subject || 'No subject'}</span>
+                        <span style="color: var(--text-primary);">${escapeHtml(lead.email_subject || 'No subject')}</span>
                     </div>
                     <div style="padding: 20px; background: var(--bg-darker); border-radius: 8px; border: 1px solid var(--border-color); color: var(--text-secondary); line-height: 1.6;">
-                        ${lead.email_body.replace(/\n/g, '<br>')}
+                        ${escapeHtml(lead.email_body || '').replace(/\n/g, '<br>')}
                     </div>
                     <button class="btn btn-secondary" onclick="this.parentElement.parentElement.remove()" style="margin-top: 20px; width: 100%;">
                         Close
@@ -1199,24 +1209,24 @@ async function loadVerifiedLeads() {
                 <div class="lead-header">
                     <div class="lead-title">
                         <h3>${escapeHtml(lead.company_name || lead.company || 'N/A')}</h3>
-                        <p>${lead.decision_maker?.name || 'Contact not found'} ${lead.decision_maker?.title ? '• ' + lead.decision_maker.title : ''}</p>
+                        <p>${escapeHtml(lead.decision_maker?.name || 'Contact not found')} ${lead.decision_maker?.title ? '• ' + escapeHtml(lead.decision_maker.title) : ''}</p>
                         <span style="font-size: 12px; color: var(--accent-green); margin-top: 4px;">
-                            <i class="fas fa-globe"></i> ${lead.source}
+                            <i class="fas fa-globe"></i> ${escapeHtml(lead.source || 'Verified')}
                         </span>
                     </div>
-                    <span class="lead-status status-${lead.status}">${lead.status.replace('_', ' ')}</span>
+                    <span class="lead-status status-${escapeAttr(lead.status || 'generated')}">${escapeHtml(String(lead.status || 'generated').replace(/_/g, ' '))}</span>
                 </div>
                 <div class="lead-details">
                     ${lead.decision_maker?.email ? `
                         <div class="detail-item">
                             <i class="fas fa-envelope"></i>
-                            <span>${lead.decision_maker.email}</span>
+                            <span>${escapeHtml(lead.decision_maker.email)}</span>
                         </div>
                     ` : ''}
-                    ${lead.decision_maker?.linkedin_url ? `
+                    ${safeExternalUrl(lead.decision_maker?.linkedin_url) ? `
                         <div class="detail-item">
                             <i class="fab fa-linkedin"></i>
-                            <a href="${lead.decision_maker.linkedin_url}" target="_blank">LinkedIn</a>
+                            <a href="${escapeAttr(safeExternalUrl(lead.decision_maker.linkedin_url))}" target="_blank" rel="noopener noreferrer">LinkedIn</a>
                         </div>
                     ` : ''}
                     ${lead.signal_type ? `
@@ -1227,9 +1237,14 @@ async function loadVerifiedLeads() {
                     ` : ''}
                     <div class="detail-item">
                         <i class="fas fa-star"></i>
-                        <span>Score: ${lead.priority_score || 0}/100</span>
+                        <span>Score: ${Number(lead.priority_score || 0)}/100</span>
                     </div>
                 </div>
+                ${lead.deal_brief?.why_now_trigger ? `
+                    <div style="margin-top:10px;padding:8px 10px;border-left:3px solid #10b981;background:rgba(16,185,129,0.06);font-size:12px;color:var(--text-secondary);">
+                        <strong>Why Now (${escapeHtml(lead.deal_brief.outreach_readiness || 'READY')}):</strong> ${escapeHtml(lead.deal_brief.why_now_trigger)}
+                    </div>
+                ` : ''}
                 ${lead.email_sent ? `
                     <div style="margin-top: 12px; padding: 8px 12px; background: var(--accent-green); border-radius: 4px; color: white; font-size: 12px; text-align: center;">
                         <i class="fas fa-check"></i> Email Sent
@@ -1268,31 +1283,31 @@ async function loadVolumeLeads() {
             <div class="lead-card">
                 <div class="lead-header">
                     <div class="lead-title">
-                        <h3>${lead.company_name}</h3>
-                        <p>${lead.decision_maker?.name || 'Contact not found'} ${lead.decision_maker?.title ? '• ' + lead.decision_maker.title : ''}</p>
+                        <h3>${escapeHtml(lead.company_name || lead.company || 'N/A')}</h3>
+                        <p>${escapeHtml(lead.decision_maker?.name || 'Contact not found')} ${lead.decision_maker?.title ? '• ' + escapeHtml(lead.decision_maker.title) : ''}</p>
                         <span style="font-size: 12px; color: var(--accent-blue); margin-top: 4px;">
-                            <i class="fas fa-diamond"></i> ${lead.source}
+                            <i class="fas fa-diamond"></i> ${escapeHtml(lead.source || 'Volume')}
                         </span>
                     </div>
-                    <span class="lead-status status-${lead.status}">${lead.status.replace('_', ' ')}</span>
+                    <span class="lead-status status-${escapeAttr(lead.status || 'generated')}">${escapeHtml(String(lead.status || 'generated').replace(/_/g, ' '))}</span>
                 </div>
                 <div class="lead-details">
                     ${lead.decision_maker?.email ? `
                         <div class="detail-item">
                             <i class="fas fa-envelope"></i>
-                            <span>${lead.decision_maker.email}</span>
+                            <span>${escapeHtml(lead.decision_maker.email)}</span>
                         </div>
                     ` : ''}
-                    ${lead.decision_maker?.linkedin_url ? `
+                    ${safeExternalUrl(lead.decision_maker?.linkedin_url) ? `
                         <div class="detail-item">
                             <i class="fab fa-linkedin"></i>
-                            <a href="${lead.decision_maker.linkedin_url}" target="_blank">LinkedIn</a>
+                            <a href="${escapeAttr(safeExternalUrl(lead.decision_maker.linkedin_url))}" target="_blank" rel="noopener noreferrer">LinkedIn</a>
                         </div>
                     ` : ''}
                     ${lead.batch_info ? `
                         <div class="detail-item">
                             <i class="fas fa-layer-group"></i>
-                            <span>${lead.batch_info}</span>
+                            <span>${escapeHtml(lead.batch_info)}</span>
                         </div>
                     ` : ''}
                 </div>
@@ -1329,8 +1344,8 @@ async function loadIntentLeads() {
             <div class="lead-card">
                 <div class="lead-header">
                     <div class="lead-title">
-                        <h3>${lead.company_name}</h3>
-                        <p>${lead.contact_name || 'Contact not found'} ${lead.contact_title ? '• ' + lead.contact_title : ''}</p>
+                        <h3>${escapeHtml(lead.company_name || lead.company || 'N/A')}</h3>
+                        <p>${escapeHtml(lead.contact_name || 'Contact not found')} ${lead.contact_title ? '• ' + escapeHtml(lead.contact_title) : ''}</p>
                         <span style="font-size: 12px; color: var(--accent-orange); margin-top: 4px;">
                             <i class="fas fa-fire"></i> Intent Score: ${Number(lead.intent_score || lead.revenue_score || lead.priority_score || 0).toFixed(1)}
                         </span>
@@ -1344,22 +1359,22 @@ async function loadIntentLeads() {
                             <span>${escapeHtml(lead.email || lead.decision_maker?.email)}</span>
                         </div>
                     ` : ''}
-                    ${(lead.linkedin_url || lead.decision_maker?.linkedin_url) ? `
+                    ${safeExternalUrl(lead.linkedin_url || lead.decision_maker?.linkedin_url) ? `
                         <div class="detail-item">
                             <i class="fab fa-linkedin"></i>
-                            <a href="${lead.linkedin_url || lead.decision_maker?.linkedin_url}" target="_blank">LinkedIn</a>
+                            <a href="${escapeAttr(safeExternalUrl(lead.linkedin_url || lead.decision_maker?.linkedin_url))}" target="_blank" rel="noopener noreferrer">LinkedIn</a>
                         </div>
                     ` : ''}
                     ${lead.linkedin_post_context ? `
                         <div class="detail-item">
                             <i class="fas fa-quote-left"></i>
-                            <span style="font-style: italic; color: var(--text-secondary);">"${lead.linkedin_post_context.substring(0, 80)}..."</span>
+                            <span style="font-style: italic; color: var(--text-secondary);">"${escapeHtml(String(lead.linkedin_post_context).substring(0, 80))}..."</span>
                         </div>
                     ` : ''}
                     ${lead.engagement_metrics ? `
                         <div class="detail-item">
                             <i class="fas fa-comments"></i>
-                            <span>${lead.engagement_metrics.likes || 0} likes, ${lead.engagement_metrics.comments || 0} comments</span>
+                            <span>${Number(lead.engagement_metrics.likes || 0)} likes, ${Number(lead.engagement_metrics.comments || 0)} comments</span>
                         </div>
                     ` : ''}
                 </div>
@@ -1956,6 +1971,7 @@ async function loadPipelineResults(jobId) {
         const delivCountEl = document.getElementById('resultsDeliverableCount');
         if (delivCountEl) delivCountEl.textContent = deliverableCount;
 
+        renderAgenticAuditPanel(results.agentic_audit || {}, leads);
         renderRevenueIntelligencePanel(intelligence, leads, pipelineType);
         renderCompanyIntelligencePanel(results.company_intelligence || {}, leads);
         
@@ -2109,8 +2125,8 @@ function renderLeadsRows(leadsToRender) {
             </td>
             <td>${emailHtml}</td>
             <td>
-                ${lead.linkedin_url && lead.linkedin_url !== 'N/A' 
-                    ? `<a href="${escapeAttr(lead.linkedin_url)}" target="_blank" class="btn btn-secondary btn-sm" style="padding:4px 8px;"><i class="fab fa-linkedin"></i> View</a>` 
+                ${safeExternalUrl(lead.linkedin_url) 
+                    ? `<a href="${escapeAttr(safeExternalUrl(lead.linkedin_url))}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="padding:4px 8px;"><i class="fab fa-linkedin"></i> View</a>` 
                     : '<span style="color:var(--text-muted);">N/A</span>'}
             </td>
             <td class="score-column">
@@ -2129,7 +2145,16 @@ function renderLeadsRows(leadsToRender) {
                 </div>
             </td>
             <td>
-                <div style="font-weight:600;">${escapeHtml(action)}</div>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span style="font-weight:600;">${escapeHtml(action)}</span>
+                    ${(() => {
+                        const readiness = lead.outreach_readiness || lead.deal_brief?.outreach_readiness || '';
+                        if (readiness === 'READY_TO_ENGAGE') return '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(16,185,129,0.2);color:#34d399;font-weight:700;">READY</span>';
+                        if (readiness === 'REVIEW_REQUIRED') return '<span style="font-size:10px;padding:2px 6px;border-radius:4px;background:rgba(245,158,11,0.2);color:#fbbf24;font-weight:700;">REVIEW</span>';
+                        return '';
+                    })()}
+                </div>
+                ${lead.deal_brief?.why_now_trigger ? `<div style="margin-top:4px;color:#34d399;font-size:11px;" title="${escapeAttr(lead.deal_brief.recommended_pitch_hook || '')}"><i class="fas fa-bullseye"></i> ${escapeHtml(String(lead.deal_brief.why_now_trigger).substring(0, 85))}</div>` : ''}
                 ${signalNote ? `<div style="margin-top:4px;color:var(--text-muted);font-size:12px;">${escapeHtml(signalNote)}</div>` : ''}
                 ${committeeContextHtml}
                 ${lead.email && lead.email !== 'N/A' 
@@ -2983,12 +3008,149 @@ function renderDrafts(drafts) {
 
 function escapeHtml(text) {
     const div = document.createElement('div');
-    div.textContent = text;
+    div.textContent = text == null ? '' : String(text);
     return div.innerHTML;
 }
 
 function escapeAttr(text) {
-    return text.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return String(text == null ? '' : text).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function safeExternalUrl(url) {
+    const raw = String(url || '').trim();
+    if (!raw || raw.toUpperCase() === 'N/A') return '';
+    try {
+        const normalized = raw.startsWith('http://') || raw.startsWith('https://') ? raw : (raw.startsWith('linkedin.com') ? `https://${raw}` : raw);
+        const parsed = new URL(normalized);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            return parsed.toString();
+        }
+    } catch (_) {
+        return '';
+    }
+    return '';
+}
+
+function renderAgenticAuditPanel(audit, leads) {
+    const panel = document.getElementById('agenticAuditPanel');
+    const summaryEl = document.getElementById('agenticAuditSummary');
+    const notesEl = document.getElementById('agenticAuditNotes');
+    const badgeEl = document.getElementById('agenticHarnessBadge');
+    if (!panel || !summaryEl || !notesEl) return;
+
+    const hasAudit = audit && (audit.harness_engine || audit.candidates_evaluated != null);
+    if (!hasAudit) {
+        panel.style.display = 'none';
+        return;
+    }
+    panel.style.display = 'block';
+    if (badgeEl) {
+        badgeEl.textContent = `Retries: ${audit.retries_executed || 0} | Ready: ${audit.ready_to_engage_count ?? (leads || []).length}`;
+    }
+    const items = [
+        { label: 'Candidates Evaluated', val: audit.candidates_evaluated || 0 },
+        { label: 'Verified Prospects', val: audit.verified_count ?? (leads || []).length },
+        { label: 'Ready to Engage', val: audit.ready_to_engage_count || 0 },
+        { label: 'Filtered Defects', val: audit.rejected_count || 0 },
+    ];
+    for (const [reason, cnt] of Object.entries(audit.rejection_breakdown || {})) {
+        items.push({ label: `Filtered: ${formatActionLabel(reason)}`, val: cnt });
+    }
+    summaryEl.innerHTML = items.map(it => `
+        <div class="ri-breakdown-item">
+            <span>${escapeHtml(it.label)}</span>
+            <strong>${Number(it.val || 0)}</strong>
+        </div>
+    `).join('');
+
+    const mods = [...(audit.pre_run_modifications || []), ...(audit.retry_history || [])];
+    notesEl.innerHTML = mods.length
+        ? `<strong>Agentic Self-Corrections:</strong> ${mods.map(m => escapeHtml(m)).join(' • ')}`
+        : 'ICP &amp; signal freshness passed without query rewrites.';
+}
+
+async function loadObservabilityAndSuppressions() {
+    const quotaEl = document.getElementById('obsQuotaSummary');
+    const listEl = document.getElementById('suppressionListContainer');
+    if (!quotaEl || !listEl) return;
+    try {
+        const [obs, supRes] = await Promise.all([
+            apiRequest('/observability/summary'),
+            apiRequest('/governance/suppressions?limit=100'),
+        ]);
+        const q = obs?.quota || {};
+        const aq = obs?.agentic_quality || {};
+        const jobs = obs?.jobs || {};
+        quotaEl.innerHTML = `
+            <div class="summary-stat" style="padding:12px;">
+                <span class="stat-value" style="font-size:20px;">${Number(q.monthly_used || 0)} / ${Number(q.monthly_limit || 50)}</span>
+                <span class="stat-label">Monthly Sends (${escapeHtml(String(q.tier || 'starter').toUpperCase())})</span>
+            </div>
+            <div class="summary-stat" style="padding:12px;">
+                <span class="stat-value" style="font-size:20px;">${Number(q.daily_used || 0)} / ${Number(q.daily_limit || 15)}</span>
+                <span class="stat-label">Daily Warmup Cap</span>
+            </div>
+            <div class="summary-stat" style="padding:12px;">
+                <span class="stat-value" style="font-size:20px;">${Number(aq.ready_to_engage || 0)}</span>
+                <span class="stat-label">Verified Ready Prospects</span>
+            </div>
+            <div class="summary-stat" style="padding:12px;">
+                <span class="stat-value" style="font-size:20px;">${Number(jobs.completed || 0)}</span>
+                <span class="stat-label">Completed Runs (${Number(aq.self_correction_retries || 0)} retries)</span>
+            </div>
+        `;
+        const items = supRes?.suppressions || [];
+        if (!items.length) {
+            listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);padding:8px;">No suppressed emails yet.</div>';
+            return;
+        }
+        listEl.innerHTML = items.map(item => `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.06);font-size:13px;">
+                <div>
+                    <strong>${escapeHtml(item.email)}</strong>
+                    <span style="margin-left:8px;color:var(--text-muted);font-size:11px;">${escapeHtml(item.reason || 'opt_out')}</span>
+                </div>
+                ${item.user_id != null ? `<button type="button" class="btn btn-secondary btn-sm" onclick="removeSuppressionEmail('${escapeAttr(item.email)}')" style="padding:4px 8px;font-size:11px;">Remove</button>` : '<span style="font-size:11px;color:var(--text-muted);">Global</span>'}
+            </div>
+        `).join('');
+    } catch (err) {
+        console.warn('Observability/suppression load skipped:', err.message);
+    }
+}
+
+async function addSuppressionEmail() {
+    const emailInput = document.getElementById('suppressionEmailInput');
+    const reasonInput = document.getElementById('suppressionReasonInput');
+    const email = (emailInput?.value || '').trim();
+    const reason = (reasonInput?.value || 'manual_dnc').trim();
+    if (!email) {
+        showToast('Enter an email address to suppress', 'error');
+        return;
+    }
+    try {
+        await apiRequest('/governance/suppressions', {
+            method: 'POST',
+            body: JSON.stringify({ email, reason })
+        });
+        if (emailInput) emailInput.value = '';
+        if (reasonInput) reasonInput.value = '';
+        showToast(`${email} added to Do-Not-Contact list`, 'success');
+        await loadObservabilityAndSuppressions();
+    } catch (err) {
+        showToast('Failed to add suppression: ' + err.message, 'error');
+    }
+}
+
+async function removeSuppressionEmail(email) {
+    try {
+        await apiRequest(`/governance/suppressions?email=${encodeURIComponent(email)}`, {
+            method: 'DELETE'
+        });
+        showToast(`Removed ${email} from suppression list`, 'success');
+        await loadObservabilityAndSuppressions();
+    } catch (err) {
+        showToast('Failed to remove suppression: ' + err.message, 'error');
+    }
 }
 
 async function saveDraft(draftId) {

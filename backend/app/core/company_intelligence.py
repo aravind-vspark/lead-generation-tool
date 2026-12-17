@@ -243,6 +243,18 @@ def init_company_intelligence_db(db_path: str = DEFAULT_DB_PATH) -> None:
         )
         """
     )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS company_user_access (
+            company_id TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
+            job_id TEXT,
+            observed_at TEXT,
+            PRIMARY KEY (company_id, user_id)
+        )
+        """
+    )
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_company_user_access_user ON company_user_access(user_id, observed_at)")
     conn.commit()
     conn.close()
 
@@ -619,6 +631,54 @@ class CompanyIntelligenceStore:
         conn.close()
         return [_row_to_company(row) for row in rows]
 
+    def grant_user_access(self, company_id: str, user_id: Optional[int], job_id: Optional[str] = None) -> None:
+        if not company_id or user_id is None:
+            return
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO company_user_access (company_id, user_id, job_id, observed_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(company_id, user_id) DO UPDATE SET
+                job_id = COALESCE(NULLIF(excluded.job_id, ''), company_user_access.job_id),
+                observed_at = excluded.observed_at
+            """,
+            (company_id, int(user_id), job_id or "", utc_now()),
+        )
+        conn.commit()
+        conn.close()
+
+    def user_has_access(self, company_id: str, user_id: int) -> bool:
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM company_user_access WHERE company_id = ? AND user_id = ? LIMIT 1",
+            (company_id, int(user_id)),
+        )
+        ok = cursor.fetchone() is not None
+        conn.close()
+        return ok
+
+    def list_profiles_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT c.*
+            FROM companies c
+            INNER JOIN company_user_access a ON a.company_id = c.id
+            WHERE a.user_id = ?
+            ORDER BY COALESCE(c.last_observed_at, c.updated_at, a.observed_at) DESC
+            LIMIT ?
+            """,
+            (int(user_id), max(1, min(int(limit or 50), 100))),
+        )
+        rows = cursor.fetchall()
+        conn.close()
+        return [_row_to_company(row) for row in rows]
+
 
 def enrich_results_with_company_intelligence(
     results: Dict[str, Any],
@@ -653,6 +713,7 @@ def enrich_results_with_company_intelligence(
             continue
         link_key = lead_identity_key(lead)
         saved_profile = store.upsert_profile(profile, contact=contact, job_id=job_id, lead_key=link_key)
+        store.grant_user_access(saved_profile["id"], user_id, job_id=job_id)
         compact_profile = compact_company_profile(saved_profile)
         lead = deepcopy(lead)
         lead["company_id"] = compact_profile["id"]

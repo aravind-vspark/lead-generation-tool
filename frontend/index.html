@@ -809,6 +809,15 @@
                     </div>
                 </div>
 
+                <div id="agenticAuditPanel" class="revenue-intelligence-panel" style="display: none; border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.05);">
+                    <div class="ri-panel-header">
+                        <h3><i class="fas fa-robot" style="color: #10b981;"></i> Closed-Loop Agentic Harness & Quality Audit</h3>
+                        <span id="agenticHarnessBadge" class="ri-pipeline-badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399;">StateGraph Verified</span>
+                    </div>
+                    <div id="agenticAuditSummary" class="ri-breakdown"></div>
+                    <div id="agenticAuditNotes" style="font-size: 12px; color: var(--text-secondary); margin-top: 8px;"></div>
+                </div>
+
                 <div id="revenueIntelligencePanel" class="revenue-intelligence-panel" style="display: none;">
                     <div class="ri-panel-header">
                         <h3><i class="fas fa-chart-line"></i> Revenue Intelligence</h3>
@@ -1431,11 +1440,36 @@
                         </button>
                     </div>
                 </form>
+
+                <!-- Governance, Quotas, Observability & Do-Not-Contact Suppression -->
+                <div id="governanceObservabilityPanel" style="margin-top: 28px; border: 1px solid rgba(255,255,255,0.12); background: var(--bg-card); border-radius: 10px; padding: 22px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;">
+                        <h3 style="margin: 0;"><i class="fas fa-shield-alt" style="color: #10b981;"></i> Governance, Quotas &amp; Observability</h3>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="loadObservabilityAndSuppressions()" style="padding: 6px 12px; font-size: 12px;">
+                            <i class="fas fa-sync-alt"></i> Refresh Metrics
+                        </button>
+                    </div>
+                    <div id="obsQuotaSummary" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 18px;"></div>
+                    <div style="border-top: 1px solid var(--border-color); padding-top: 16px;">
+                        <h4 style="margin: 0 0 8px 0;"><i class="fas fa-ban" style="color: #f59e0b;"></i> Do-Not-Contact (Suppression List)</h4>
+                        <p style="font-size: 12px; color: var(--text-secondary); margin: 0 0 10px 0;">
+                            Emails listed here are blocked across outreach emails, cadences, and agentic prospect verification.
+                        </p>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+                            <input type="email" id="suppressionEmailInput" placeholder="optout@company.com" style="flex: 2; min-width: 200px;">
+                            <input type="text" id="suppressionReasonInput" placeholder="Reason (e.g. opt_out, customer_request)" style="flex: 1; min-width: 160px;">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="addSuppressionEmail()" style="padding: 8px 14px;">
+                                <i class="fas fa-plus"></i> Add Suppression
+                            </button>
+                        </div>
+                        <div id="suppressionListContainer" style="max-height: 220px; overflow-y: auto;"></div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
 
-    <script src="app.js?v=20261203-render-saas"></script>
+    <script src="app.js?v=20261216-agentic-harness"></script>
 
     <!-- Interactive Lead Outreach & Cadence Modal -->
     <div id="leadOutreachModal" class="outreach-modal-overlay" style="display: none;">

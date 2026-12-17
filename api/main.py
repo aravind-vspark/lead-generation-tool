@@ -22,6 +22,7 @@ from pathlib import Path
 import logging
 from json import JSONEncoder
 import uuid
+import time
 import threading
 import traceback
 import asyncio
@@ -50,6 +51,9 @@ from backend.app.core import config
 from backend.app.core.db_paths import USERS_DB_PATH, LEADS_DB_PATH
 from backend.app.core.revenue_intelligence import attach_revenue_intelligence
 from backend.app.core import autonomous_workflow
+from backend.app.core import security as app_security
+from backend.app.core import governance as app_governance
+from backend.app.core.agentic_harness import AgenticRevenueHarness
 from backend.app.core.company_intelligence import (
     CompanyIntelligenceStore,
     enrich_results_with_company_intelligence,
@@ -96,6 +100,18 @@ api_dir = Path(__file__).parent
 if str(api_dir) not in sys.path:
     sys.path.insert(0, str(api_dir))
 
+from auth_deps import (
+    SECRET_KEY,
+    ALGORITHM,
+    ACCESS_TOKEN_EXPIRE_MINUTES,
+    security,
+    hash_password,
+    verify_password,
+    create_access_token,
+    get_current_user,
+    require_admin,
+)
+
 try:
     from subscription_routes import router as subscription_router
 except ImportError:
@@ -117,6 +133,7 @@ async def lifespan(app: FastAPI):
     init_company_intelligence_db()
     database.init_db()
     subscription_manager.init_subscription_db()
+    app_governance.init_governance_db(USERS_DB_PATH)
     
     # Initialize Lead Reservation System
     lrs = LeadReservationSystem()
@@ -139,11 +156,6 @@ async def lifespan(app: FastAPI):
         logger.warning(f"⚠️ Could not initialize domain pool: {e}")
     
     logger.info("✅ All databases initialized")
-    
-    # Include subscription routes if available
-    if subscription_router:
-        app.include_router(subscription_router, prefix="/api", tags=["subscription"])
-        logger.info("✅ Subscription routes included")
     
     yield
     
@@ -168,21 +180,32 @@ app.add_middleware(
     allow_credentials=True if _allowed_origins != ["*"] else False,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-CSV-Path"],
+    expose_headers=["Content-Disposition", "X-CSV-Path", "X-Request-ID", "X-Process-Time-Ms"],
 )
 
 # Multi-tenant & production flags
 INCLUDE_LEGACY_GLOBAL_LEADS = os.getenv("INCLUDE_LEGACY_GLOBAL_LEADS", "false").lower() in {"1", "true", "yes"}
 
-# Security
-security = HTTPBearer()
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "your-secret-key-change-in-production")
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 1440  # 24 hours
-
 # Logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+@app.middleware("http")
+async def request_observability_middleware(request: Request, call_next):
+    """Attach correlation IDs and latency headers to every HTTP request."""
+    request_id = (request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]).strip()[:64]
+    request.state.request_id = request_id
+    started = time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Process-Time-Ms"] = str(elapsed_ms)
+    if request.url.path.startswith("/api/") and response.status_code >= 400:
+        logger.warning(
+            f"req_id={request_id} method={request.method} path={request.url.path} status={response.status_code} ms={elapsed_ms}"
+        )
+    return response
 
 # ==================== DATABASE MODELS ====================
 
@@ -201,9 +224,14 @@ def init_users_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             last_login TIMESTAMP,
             is_active BOOLEAN DEFAULT 1,
-            subscription_tier TEXT DEFAULT 'starter'
+            subscription_tier TEXT DEFAULT 'starter',
+            role TEXT DEFAULT 'user'
         )
     ''')
+    cursor.execute("PRAGMA table_info(users)")
+    user_cols = {row[1] for row in cursor.fetchall()}
+    if "role" not in user_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'")
     
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS api_usage (
@@ -315,6 +343,7 @@ init_pipeline_jobs_db()
 autonomous_workflow.init_autonomous_workflow_db()
 init_company_intelligence_db()
 database.init_db()
+app_governance.init_governance_db(USERS_DB_PATH)
 
 # ==================== PYDANTIC MODELS ====================
 
@@ -531,69 +560,42 @@ def normalize_title_list(titles) -> str:
 
     return ", ".join(normalized)
 
-# ==================== AUTHENTICATION ====================
+# ==================== AUTHENTICATION & READINESS ====================
 
-def hash_password(password: str) -> str:
-    """Hash a password"""
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+def _client_ip(request: Optional[Request]) -> str:
+    if request is None:
+        return "unknown"
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else "unknown"
 
-def verify_password(password: str, password_hash: str) -> bool:
-    """Verify a password against a hash"""
-    return bcrypt.checkpw(password.encode('utf-8'), password_hash.encode('utf-8'))
-
-def create_access_token(data: dict) -> str:
-    """Create JWT access token"""
-    to_encode = data.copy()
-    expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-
-def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> Dict:
-    """Validate JWT token and return current user"""
-    try:
-        token = credentials.credentials
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id = payload.get("user_id")
-        
-        if user_id is None:
-            raise HTTPException(status_code=401, detail="Invalid authentication credentials")
-        
-        # Get user from database
-        conn = sqlite3.connect(USERS_DB_PATH)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM users WHERE id = ? AND is_active = 1", (user_id,))
-        user = cursor.fetchone()
-        conn.close()
-        
-        if user is None:
-            raise HTTPException(status_code=401, detail="User not found")
-        
-        return dict(user)
-        
-    except HTTPException:
-        raise
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token has expired")
-    except Exception:
-        raise HTTPException(status_code=401, detail="Could not validate credentials")
-
-# ==================== API ENDPOINTS ====================
 
 @app.get("/api")
 @app.get("/api/health")
 async def root():
-    """API health check"""
+    """API health & readiness probe (checks SQLite, disk space, and configured providers)."""
+    readiness = app_governance.system_readiness_snapshot(USERS_DB_PATH)
     return {
-        "status": "online",
+        "status": "online" if readiness.get("database_ok") else "degraded",
+        "health_status": "healthy" if readiness.get("database_ok") else "degraded",
         "message": "Autonomous Lead Generation API",
         "version": "1.0.0",
-        "timestamp": datetime.utcnow().isoformat()
+        "timestamp": datetime.utcnow().isoformat(),
+        "readiness": readiness,
     }
 
+
 @app.post("/api/auth/register", response_model=Token)
-async def register(user: UserRegister):
+async def register(user: UserRegister, req: Request):
     """Register a new user"""
+    allowed, retry_after = app_security.rate_limiter.check(f"register:{_client_ip(req)}", limit=10, window_seconds=300)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many registration attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
     conn = None
     try:
         conn = sqlite3.connect(USERS_DB_PATH)
@@ -608,9 +610,10 @@ async def register(user: UserRegister):
         
         # Hash password and create user (default to 'starter' free trial workspace)
         password_hash = hash_password(user.password)
+        role = "admin" if user.email.lower() in {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()} else "user"
         cursor.execute(
-            "INSERT INTO users (email, password_hash, full_name, company, subscription_tier) VALUES (?, ?, ?, ?, 'starter')",
-            (user.email, password_hash, user.full_name, user.company)
+            "INSERT INTO users (email, password_hash, full_name, company, subscription_tier, role) VALUES (?, ?, ?, ?, 'starter', ?)",
+            (user.email, password_hash, user.full_name, user.company, role)
         )
         conn.commit()
         
@@ -631,7 +634,13 @@ async def register(user: UserRegister):
         
         # Remove password hash from response
         created_user.pop('password_hash', None)
-        
+        app_governance.log_governance_event(
+            user_id=user_id,
+            action="user_registered",
+            resource_type="user",
+            resource_id=str(user_id),
+            request_id=getattr(req.state, "request_id", ""),
+        )
         logger.info(f"New user registered: {user.email}")
         
         return {
@@ -655,9 +664,19 @@ async def register(user: UserRegister):
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"Registration failed: {str(e)}")
 
+
 @app.post("/api/auth/login", response_model=Token)
-async def login(user: UserLogin):
+async def login(user: UserLogin, req: Request):
     """Login user"""
+    allowed, retry_after = app_security.rate_limiter.check(
+        f"login:{_client_ip(req)}:{user.email.lower()}", limit=20, window_seconds=300
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts. Please try again shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
@@ -668,15 +687,34 @@ async def login(user: UserLogin):
         db_user = cursor.fetchone()
         
         if not db_user:
+            conn.close()
+            app_governance.log_governance_event(
+                user_id=None,
+                action="login_failed",
+                resource_type="auth",
+                resource_id=user.email,
+                outcome="denied",
+                request_id=getattr(req.state, "request_id", ""),
+            )
             raise HTTPException(status_code=401, detail="Invalid email or password")
         
         db_user = dict(db_user)
         
         # Verify password
         if not verify_password(user.password, db_user['password_hash']):
+            conn.close()
+            app_governance.log_governance_event(
+                user_id=db_user.get("id"),
+                action="login_failed",
+                resource_type="auth",
+                resource_id=user.email,
+                outcome="denied",
+                request_id=getattr(req.state, "request_id", ""),
+            )
             raise HTTPException(status_code=401, detail="Invalid email or password")
         
         if not db_user['is_active']:
+            conn.close()
             raise HTTPException(status_code=403, detail="Account is disabled")
         
         # Update last login
@@ -695,7 +733,13 @@ async def login(user: UserLogin):
         
         # Remove password hash
         db_user.pop('password_hash', None)
-        
+        app_governance.log_governance_event(
+            user_id=db_user['id'],
+            action="login_succeeded",
+            resource_type="auth",
+            resource_id=str(db_user['id']),
+            request_id=getattr(req.state, "request_id", ""),
+        )
         logger.info(f"User logged in: {user.email}")
         
         return {
@@ -1326,6 +1370,45 @@ class SendEmailRequest(BaseModel):
     subject: Optional[str] = None
     body: Optional[str] = None
 
+
+_SENSITIVE_EMAIL_CFG_KEYS = (
+    "gmail_app_password",
+    "sendgrid_api_key",
+    "smtp_password",
+    "smartlead_api_key",
+    "instantly_api_key",
+)
+
+
+def _is_masked_placeholder(val: Optional[str]) -> bool:
+    s = str(val or "").strip()
+    return not s or "..." in s or "****" in s
+
+
+def _decrypt_email_config(raw_config: Optional[str]) -> Dict[str, Any]:
+    if not raw_config:
+        return {}
+    try:
+        cfg = json.loads(raw_config) if isinstance(raw_config, str) else dict(raw_config)
+    except Exception:
+        return {}
+    for k in _SENSITIVE_EMAIL_CFG_KEYS:
+        if cfg.get(k):
+            try:
+                cfg[k] = app_security.decrypt_secret_text(cfg[k])
+            except Exception:
+                pass
+    return cfg
+
+
+def _encrypt_email_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(cfg or {})
+    for k in _SENSITIVE_EMAIL_CFG_KEYS:
+        if out.get(k):
+            out[k] = app_security.encrypt_secret_text(out[k])
+    return out
+
+
 @app.post("/api/settings/email")
 async def save_email_settings(
     settings: EmailSettings,
@@ -1352,16 +1435,20 @@ async def save_email_settings(
             )
         ''')
         
-        # Preserve existing secrets if omitted during partial updates
+        # Preserve existing secrets if omitted or masked during partial updates
         import json
         cursor.execute("SELECT config FROM email_settings WHERE user_id = ?", (current_user['id'],))
         existing_row = cursor.fetchone()
-        existing_cfg = {}
-        if existing_row and existing_row[0]:
-            try:
-                existing_cfg = json.loads(existing_row[0])
-            except Exception:
-                existing_cfg = {}
+        existing_cfg = _decrypt_email_config(existing_row[0]) if existing_row and existing_row[0] else {}
+
+        def _resolve_secret(incoming: Optional[str], existing_val: Optional[str]) -> Optional[str]:
+            if incoming is not None:
+                cleaned = incoming.strip()
+                if cleaned == "__CLEAR__":
+                    return None
+                if not _is_masked_placeholder(cleaned):
+                    return cleaned
+            return existing_val
 
         config = {}
         from_email = None
@@ -1378,31 +1465,34 @@ async def save_email_settings(
             from_email = settings.from_email
             provider = settings.provider
             if settings.provider == 'gmail':
-                config['gmail_app_password'] = settings.gmail_app_password or existing_cfg.get('gmail_app_password')
+                config['gmail_app_password'] = _resolve_secret(settings.gmail_app_password, existing_cfg.get('gmail_app_password'))
             elif settings.provider == 'sendgrid':
-                config['sendgrid_api_key'] = settings.sendgrid_api_key or existing_cfg.get('sendgrid_api_key')
+                config['sendgrid_api_key'] = _resolve_secret(settings.sendgrid_api_key, existing_cfg.get('sendgrid_api_key'))
                 config['sendgrid_domain'] = settings.sendgrid_domain
             elif settings.provider == 'smtp':
                 config['smtp_host'] = settings.smtp_host
                 config['smtp_port'] = settings.smtp_port
                 config['smtp_username'] = settings.smtp_username
-                config['smtp_password'] = settings.smtp_password or existing_cfg.get('smtp_password')
+                config['smtp_password'] = _resolve_secret(settings.smtp_password, existing_cfg.get('smtp_password'))
             elif settings.provider == 'smartlead':
-                config['smartlead_api_key'] = settings.smartlead_api_key or existing_cfg.get('smartlead_api_key')
+                config['smartlead_api_key'] = _resolve_secret(settings.smartlead_api_key, existing_cfg.get('smartlead_api_key'))
                 config['smartlead_campaign_id'] = settings.smartlead_campaign_id
             elif settings.provider == 'instantly':
-                config['instantly_api_key'] = settings.instantly_api_key or existing_cfg.get('instantly_api_key')
+                config['instantly_api_key'] = _resolve_secret(settings.instantly_api_key, existing_cfg.get('instantly_api_key'))
                 config['instantly_campaign_id'] = settings.instantly_campaign_id
             
-            if settings.smartlead_api_key:
-                config['smartlead_api_key'] = settings.smartlead_api_key
-                config['smartlead_campaign_id'] = settings.smartlead_campaign_id
-            if settings.instantly_api_key:
-                config['instantly_api_key'] = settings.instantly_api_key
-                config['instantly_campaign_id'] = settings.instantly_campaign_id
+            resolved_smartlead = _resolve_secret(settings.smartlead_api_key, existing_cfg.get('smartlead_api_key'))
+            if resolved_smartlead and (settings.smartlead_api_key or settings.provider == 'smartlead' or settings.outreach_provider == 'smartlead'):
+                config['smartlead_api_key'] = resolved_smartlead
+                config['smartlead_campaign_id'] = settings.smartlead_campaign_id or existing_cfg.get('smartlead_campaign_id')
+            resolved_instantly = _resolve_secret(settings.instantly_api_key, existing_cfg.get('instantly_api_key'))
+            if resolved_instantly and (settings.instantly_api_key or settings.provider == 'instantly' or settings.outreach_provider == 'instantly'):
+                config['instantly_api_key'] = resolved_instantly
+                config['instantly_campaign_id'] = settings.instantly_campaign_id or existing_cfg.get('instantly_campaign_id')
             if settings.outreach_provider:
                 config['outreach_provider'] = settings.outreach_provider
         
+        encrypted_cfg = _encrypt_email_config(config) if config else None
         # Save to database
         cursor.execute('''
             INSERT OR REPLACE INTO email_settings 
@@ -1415,12 +1505,18 @@ async def save_email_settings(
             provider,
             from_email,
             settings.from_name,
-            json.dumps(config) if config else None
+            json.dumps(encrypted_cfg) if encrypted_cfg else None
         ))
         
         conn.commit()
         conn.close()
-        
+        app_governance.log_governance_event(
+            user_id=current_user['id'],
+            action="email_settings_updated",
+            resource_type="email_settings",
+            resource_id=str(current_user['id']),
+            details={"email_mode": settings.email_mode, "provider": provider},
+        )
         logger.info(f"Email settings saved for user {current_user['id']} in {settings.email_mode} mode")
         return {"message": "Email settings saved successfully"}
         
@@ -1469,10 +1565,18 @@ async def get_email_settings(current_user: Dict = Depends(get_current_user)):
 
         if 'config' in settings.keys() and settings['config']:
             try:
-                cfg = json.loads(settings['config'])
-                result['smartlead_api_key'] = cfg.get('smartlead_api_key')
+                cfg = _decrypt_email_config(settings['config'])
+                result['has_gmail_app_password'] = bool(cfg.get('gmail_app_password'))
+                result['has_sendgrid_api_key'] = bool(cfg.get('sendgrid_api_key'))
+                result['has_smtp_password'] = bool(cfg.get('smtp_password'))
+                result['has_smartlead_key'] = bool(cfg.get('smartlead_api_key'))
+                result['has_instantly_key'] = bool(cfg.get('instantly_api_key'))
+                result['gmail_app_password_preview'] = app_security.mask_secret(cfg.get('gmail_app_password'))
+                result['sendgrid_api_key_preview'] = app_security.mask_secret(cfg.get('sendgrid_api_key'))
+                result['smtp_password_preview'] = app_security.mask_secret(cfg.get('smtp_password'))
+                result['smartlead_api_key'] = app_security.mask_secret(cfg.get('smartlead_api_key'))
                 result['smartlead_campaign_id'] = cfg.get('smartlead_campaign_id')
-                result['instantly_api_key'] = cfg.get('instantly_api_key')
+                result['instantly_api_key'] = app_security.mask_secret(cfg.get('instantly_api_key'))
                 result['instantly_campaign_id'] = cfg.get('instantly_campaign_id')
                 result['outreach_provider'] = cfg.get('outreach_provider') or settings['provider']
                 result['smtp_host'] = cfg.get('smtp_host')
@@ -1536,7 +1640,7 @@ class EmailTestRequest(BaseModel):
 
 
 def _get_workspace_profile(user_id: int) -> Dict[str, Any]:
-    """Load saved workspace offering profile and masked BYOK metadata."""
+    """Load saved workspace offering profile and decrypted BYOK metadata."""
     try:
         conn = sqlite3.connect(USERS_DB_PATH)
         conn.row_factory = sqlite3.Row
@@ -1551,7 +1655,11 @@ def _get_workspace_profile(user_id: int) -> Dict[str, Any]:
             return {}
         data = dict(row)
         try:
-            data["byok"] = json.loads(data.get("byok_keys") or "{}")
+            raw_byok = json.loads(data.get("byok_keys") or "{}")
+            data["byok"] = {
+                k: app_security.decrypt_secret_text(v) if v else v
+                for k, v in raw_byok.items()
+            }
         except Exception:
             data["byok"] = {}
         return data
@@ -1595,7 +1703,24 @@ async def save_workspace_profile(
     request: WorkspaceProfileRequest,
     current_user: Dict = Depends(get_current_user),
 ):
-    """Save customer's company profile, value proposition, booking link, and optional BYOK keys."""
+    """Save customer's company profile, value proposition, booking link, and optional encrypted BYOK keys."""
+    clean_website = (request.website_url or "").strip()
+    if clean_website:
+        # Reject local/metadata/private SSRF hostnames & IPs immediately
+        from urllib.parse import urlparse
+        import ipaddress
+        probe = clean_website if clean_website.startswith(("http://", "https://")) else f"https://{clean_website}"
+        parsed = urlparse(probe)
+        host = (parsed.hostname or "").strip().lower()
+        if parsed.scheme not in {"http", "https"} or not host or host in app_security._BLOCKED_HOSTNAMES or host.endswith((".local", ".internal", ".localhost")):
+            raise HTTPException(status_code=400, detail="Website URL points to a disallowed internal or local address")
+        try:
+            ip = ipaddress.ip_address(host)
+            if app_security._is_disallowed_ip(host):
+                raise HTTPException(status_code=400, detail="Website URL points to a disallowed private/reserved IP")
+        except ValueError:
+            pass
+
     existing = _get_workspace_profile(current_user["id"])
     byok = dict(existing.get("byok") or {})
 
@@ -1607,6 +1732,11 @@ async def save_workspace_profile(
                 byok.pop(key_field, None)
             elif cleaned and "..." not in cleaned and "****" not in cleaned:
                 byok[key_field] = cleaned
+
+    encrypted_byok = {
+        k: app_security.encrypt_secret_text(v) if v else v
+        for k, v in byok.items()
+    }
 
     conn = sqlite3.connect(USERS_DB_PATH)
     cursor = conn.cursor()
@@ -1620,12 +1750,12 @@ async def save_workspace_profile(
         (
             current_user["id"],
             (request.company_name or "").strip(),
-            (request.website_url or "").strip(),
+            clean_website,
             (request.engagement_model or "custom_engineering").strip(),
             (request.value_proposition or "").strip(),
             (request.booking_link or "").strip(),
             (request.target_locations or "").strip(),
-            json.dumps(byok),
+            json.dumps(encrypted_byok),
         ),
     )
     if (request.company_name or "").strip():
@@ -1723,12 +1853,23 @@ async def send_email_to_lead(
 ):
     """Send email to a specific lead"""
     try:
-        # Get lead details
+        # Get lead details (scoped to tenant if user_id is present)
         leads = database.get_leads_by_status()
         lead = next((l for l in leads if l.get('id') == lead_id), None)
         
         if not lead or not lead.get('email'):
             raise HTTPException(status_code=404, detail="Lead not found or no email available")
+        if lead.get("user_id") is not None and int(lead["user_id"]) != int(current_user["id"]) and current_user.get("role") != "admin":
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        suppressed, sup_reason = app_governance.is_email_suppressed(lead["email"], user_id=current_user["id"])
+        if suppressed:
+            raise HTTPException(status_code=403, detail=f"Recipient is on the Do-Not-Contact suppression list ({sup_reason})")
+
+        try:
+            app_governance.check_send_quota_or_raise(current_user["id"], count=1)
+        except PermissionError as quota_err:
+            raise HTTPException(status_code=429, detail=str(quota_err))
         
         # Get email settings
         conn = sqlite3.connect(USERS_DB_PATH)
@@ -1751,10 +1892,11 @@ async def send_email_to_lead(
         import requests
         import json
         
-        subject = request.subject or lead.get('email_subject', 'Following up')
+        subject = re.sub(r"[\r\n]+", " ", str(request.subject or lead.get('email_subject', 'Following up'))).strip()[:200]
         body = request.body or lead.get('email_body', 'Hello!')
         from_email = settings_row['from_email']
         from_name = settings_row['from_name'] or from_email
+        unsubscribe_hdr = f"<mailto:{from_email}?subject=unsubscribe>"
         
         # Send based on email mode
         if settings_row['email_mode'] == 'company_domain':
@@ -1773,31 +1915,35 @@ async def send_email_to_lead(
                     'personalizations': [{'to': [{'email': lead['email']}]}],
                     'from': {'email': from_email, 'name': from_name},
                     'subject': subject,
+                    'headers': {'List-Unsubscribe': unsubscribe_hdr},
                     'content': [{'type': 'text/html', 'value': body}]
-                }
+                },
+                timeout=15
             )
             if response.status_code not in [200, 202]:
                 raise Exception(f"SendGrid error: {response.text}")
         
         else:
             # Personal email mode - use user's configured provider
-            config = json.loads(settings_row['config']) if settings_row['config'] else {}
+            config = _decrypt_email_config(settings_row['config'])
             
             msg = MIMEMultipart('alternative')
             msg['Subject'] = subject
             msg['From'] = f"{from_name} <{from_email}>"
             msg['To'] = lead['email']
+            if from_email:
+                msg['List-Unsubscribe'] = unsubscribe_hdr
             html_part = MIMEText(body, 'html')
             msg.attach(html_part)
             
             if settings_row['provider'] == 'gmail':
-                with smtplib.SMTP('smtp.gmail.com', 587) as server:
+                with smtplib.SMTP('smtp.gmail.com', 587, timeout=20) as server:
                     server.starttls()
                     server.login(from_email, config['gmail_app_password'])
                     server.send_message(msg)
             
             elif settings_row['provider'] == 'smtp':
-                with smtplib.SMTP(config['smtp_host'], config['smtp_port']) as server:
+                with smtplib.SMTP(config['smtp_host'], int(config.get('smtp_port') or 587), timeout=20) as server:
                     server.starttls()
                     server.login(config['smtp_username'], config['smtp_password'])
                     server.send_message(msg)
@@ -1813,14 +1959,28 @@ async def send_email_to_lead(
                         'personalizations': [{'to': [{'email': lead['email']}]}],
                         'from': {'email': from_email, 'name': from_name},
                         'subject': subject,
+                        'headers': {'List-Unsubscribe': unsubscribe_hdr},
                         'content': [{'type': 'text/html', 'value': body}]
-                    }
+                    },
+                    timeout=15
                 )
                 if response.status_code not in [200, 202]:
                     raise Exception(f"SendGrid error: {response.text}")
         
-        # Update lead status
+        # Update lead status and usage ledger
         database.update_lead(lead_id, {'status': 'email_sent'})
+        app_governance.record_api_usage(user_id=current_user['id'], endpoint='email_send', cost=0.0)
+        app_governance.log_governance_event(
+            user_id=current_user['id'],
+            action='email_sent',
+            resource_type='lead',
+            resource_id=str(lead_id),
+            details={'to': lead['email']},
+        )
+        try:
+            subscription_manager.track_email_usage(current_user['id'], 1)
+        except Exception:
+            pass
         
         logger.info(f"Email sent to lead {lead_id}")
         return {"message": "Email sent successfully"}
@@ -2392,13 +2552,19 @@ async def get_reservation_stats(
 @app.post("/api/admin/domain-pool/add")
 async def add_domain_to_pool(
     request: DomainAddRequest,
-    user: Dict = Depends(get_current_user)
+    user: Dict = Depends(require_admin)
 ):
     """[Admin] Add a new domain to the pool"""
-    # TODO: Add admin check
     try:
         lrs = LeadReservationSystem()
         success = lrs.add_domain_to_pool(request.domain, request.daily_limit)
+        app_governance.log_governance_event(
+            user_id=user["id"],
+            action="admin_domain_pool_add",
+            resource_type="domain_pool",
+            resource_id=request.domain,
+            outcome="allowed" if success else "duplicate",
+        )
         
         if success:
             return {"status": "success", "message": f"Domain {request.domain} added to pool"}
@@ -2411,10 +2577,9 @@ async def add_domain_to_pool(
 
 @app.get("/api/admin/domain-pool/status")
 async def get_domain_pool_status(
-    user: Dict = Depends(get_current_user)
+    user: Dict = Depends(require_admin)
 ):
     """[Admin] Get status of all domains in pool"""
-    # TODO: Add admin check
     try:
         lrs = LeadReservationSystem()
         domains = lrs.get_domain_pool_status()
@@ -2696,6 +2861,11 @@ def _job_lead_to_card(job: sqlite3.Row, lead: Dict[str, Any], index: int) -> Dic
         "icp_title_match_type": lead.get("icp_title_match_type"),
         "icp_context_match": lead.get("icp_context_match"),
         "icp_context_checks": lead.get("icp_context_checks"),
+        "outreach_readiness": lead.get("outreach_readiness") or (lead.get("deal_brief") or {}).get("outreach_readiness") or "",
+        "deal_brief": lead.get("deal_brief") or {},
+        "freshness_tag": lead.get("freshness_tag") or "",
+        "signal_age_days": lead.get("signal_age_days"),
+        "buying_committee_role": lead.get("buying_committee_role") or "",
         "email_sent": False,
         "created_at": job["completed_at"] or job["created_at"],
     }
@@ -2808,25 +2978,26 @@ def _flatten_lead_for_csv(lead: Dict[str, Any]) -> Dict[str, Any]:
         "company_classifications": company_profile.get("classifications") or company_intel.get("classifications") or [],
         "company_signals": company_profile.get("signals") or company_intel.get("signals") or [],
         "company_confidence": company_profile.get("confidence") or company_intel.get("confidence") or "",
+        "outreach_readiness": lead.get("outreach_readiness") or (lead.get("deal_brief") or {}).get("outreach_readiness") or "",
+        "why_now_trigger": (lead.get("deal_brief") or {}).get("why_now_trigger") or "",
+        "freshness_status": (lead.get("deal_brief") or {}).get("freshness_status") or lead.get("freshness_tag") or "",
+        "recommended_pitch_hook": (lead.get("deal_brief") or {}).get("recommended_pitch_hook") or "",
     }
     for key, value in lead.items():
         row.setdefault(key, _csv_safe_value(value))
     return {key: _csv_safe_value(value) for key, value in row.items()}
 
 def run_pipeline1_background(job_id: str, config: dict, user_id: int):
-    """Background task for Pipeline 1 Verified"""
+    """Background task for Pipeline 1 Verified wired through closed-loop AgenticRevenueHarness."""
     try:
         update_job_status(job_id, 'running', 0, '🚀 Starting Pipeline 1 Verified...')
-        
-        # Import pipeline1 runner dynamically
+
         runner_path = Path(__file__).parent.parent / 'backend' / 'app' / 'pipeline1' / 'runner.py'
         spec = importlib.util.spec_from_file_location('pipeline1_runner', runner_path)
         runner_module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner_module)
         run_pipeline = runner_module.run_pipeline
-        
-        update_job_status(job_id, 'running', 20, '🔍 Discovering companies with buying signals...')
-        
+
         icp_config = {
             'topic': config['topic'],
             'domains': config['domains'],
@@ -2834,33 +3005,19 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
             'locations': config['locations'],
             'num_companies': config['num_companies']
         }
-        
-        result = run_pipeline(icp_config, use_agent=False, min_send_threshold=0.45)
-        if result.get('status') == 'auth_error':
-            error_msg = result.get('error') or 'Apollo authentication failed'
-            update_job_status(job_id, 'failed', 0, f'Pipeline 1 failed: {error_msg}', error=error_msg)
-            return
-        
-        update_job_status(job_id, 'running', 80, '✅ Processing results...')
-        
-        # Format results
-        leads = result.get('qualified_leads', [])
+
         def _extract_p1(lead, field, fallback_field=None):
-            """Extract field from nested lead.lead dict, handling None values"""
             inner = lead.get('lead', {}) if isinstance(lead.get('lead'), dict) else {}
-            val = inner.get(field) or (lead.get(fallback_field or field)) or None
-            return val
+            return inner.get(field) or (lead.get(fallback_field or field)) or None
 
         def _recover_p1_linkedin_url(lead):
             linkedin_url = _extract_p1(lead, 'linkedin_url')
             if linkedin_url:
                 return linkedin_url
-
             email = (_extract_p1(lead, 'email') or '').strip().lower()
             name = (_extract_p1(lead, 'name') or '').strip().lower()
             if not email and not name:
                 return ''
-
             cache_path = Path(__file__).parent.parent / 'backend' / 'app' / 'pipeline1' / 'decision_makers' / 'api_cache.json'
             try:
                 cache = json.loads(cache_path.read_text(encoding='utf-8')) if cache_path.exists() else {}
@@ -2877,15 +3034,17 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
                         return recovered
             except Exception:
                 return ''
-
             return ''
-        
-        formatted_results = {
-            'pipeline': 'pipeline1',
-            'total_leads': len(leads),
-            'statistics': result.get('stats', {}),
-            'tier_breakdown': result.get('tier_breakdown', {}),
-            'leads': [{
+
+        def _p1_executor(refined_icp: Dict[str, Any], attempt: int) -> Dict[str, Any]:
+            pct = 20 if attempt == 0 else 55
+            msg = '🔍 Running ICP critic & discovering buying signals...' if attempt == 0 else '♻️ Self-healing retry with refined ICP parameters...'
+            update_job_status(job_id, 'running', pct, msg)
+            result = run_pipeline(refined_icp, use_agent=False, min_send_threshold=0.45)
+            if result.get('status') == 'auth_error':
+                return {'status': 'auth_error', 'error': result.get('error') or 'Apollo authentication failed', 'leads': []}
+            raw_leads = result.get('qualified_leads', []) or []
+            flat_leads = [{
                 'name': _extract_p1(lead, 'name') or 'N/A',
                 'title': _extract_p1(lead, 'title') or 'N/A',
                 'company': _extract_p1(lead, 'company_name', 'company_name') or 'N/A',
@@ -2902,6 +3061,7 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
                 'lead_status': _extract_p1(lead, 'lead_status') or 'assisted_review',
                 'signal_type': _extract_p1(lead, 'signal_type') or None,
                 'signal_description': _extract_p1(lead, 'signal_description') or None,
+                'signal_date': _extract_p1(lead, 'signal_date') or _extract_p1(lead, 'published_at') or None,
                 'evidence_url': _extract_p1(lead, 'evidence_url') or _extract_p1(lead, 'signal_evidence_url') or None,
                 'validation_status': _extract_p1(lead, 'validation_status') or None,
                 'icp_title_match_type': lead.get('icp_title_match_type') or _extract_p1(lead, 'icp_title_match_type') or None,
@@ -2909,32 +3069,76 @@ def run_pipeline1_background(job_id: str, config: dict, user_id: int):
                 'icp_context_checks': lead.get('icp_context_checks') or {},
                 'location': _extract_p1(lead, 'location') or None,
                 'buying_committee_role': lead.get('buying_committee_role') or ('economic_buyer' if any(k in (_extract_p1(lead, 'title') or '').lower() for k in ['ceo', 'founder', 'vp', 'cro', 'cmo', 'cto', 'president', 'owner', 'director']) else 'initiator'),
-                'committee_pitch_angle': lead.get('committee_pitch_angle') or 'Executive ROI & Operational Throughput' 
-            } for lead in leads]
+                'committee_pitch_angle': lead.get('committee_pitch_angle') or 'Executive ROI & Operational Throughput'
+            } for lead in raw_leads]
+            return {
+                'status': 'completed',
+                'statistics': result.get('stats', {}),
+                'tier_breakdown': result.get('tier_breakdown', {}),
+                'leads': flat_leads,
+            }
+
+        harness = AgenticRevenueHarness(
+            max_retries=1,
+            verify_live_dns=os.getenv("VERIFY_LIVE_DNS", "false").lower() in {"1", "true", "yes"},
+        )
+        harness_out = harness.run(
+            pipeline_type="pipeline1",
+            icp_config=icp_config,
+            executor_fn=_p1_executor,
+            user_id=user_id,
+        )
+        if harness_out.get('status') == 'auth_error':
+            error_msg = harness_out.get('error') or 'Apollo authentication failed'
+            update_job_status(job_id, 'failed', 0, f'Pipeline 1 failed: {error_msg}', error=error_msg)
+            return
+
+        update_job_status(job_id, 'running', 85, '✅ Verifying freshness & generating Deal Briefs...')
+        verified_leads = harness_out.get('leads', []) or []
+        formatted_results = {
+            'pipeline': 'pipeline1',
+            'total_leads': len(verified_leads),
+            'statistics': harness_out.get('statistics', {}),
+            'tier_breakdown': harness_out.get('tier_breakdown', {}),
+            'refined_icp': harness_out.get('refined_icp', {}),
+            'agentic_audit': harness_out.get('agentic_audit', {}),
+            'telemetry': harness_out.get('telemetry', {}),
+            'leads': verified_leads,
         }
         formatted_results = attach_revenue_intelligence(formatted_results, icp_config=config)
-        
-        update_job_status(job_id, 'completed', 100, f'✅ Pipeline 1 Complete! Found {len(leads)} verified leads', formatted_results)
-        
+        try:
+            if verified_leads:
+                reserve_leads_after_pipeline(str(user_id), verified_leads, icp_params=config, pipeline_source="pipeline1")
+        except Exception as res_err:
+            logger.debug(f"Lead reservation skipped on P1: {res_err}")
+
+        app_governance.record_api_usage(user_id=user_id, endpoint="pipeline1_complete", cost=0.0)
+        app_governance.log_governance_event(
+            user_id=user_id,
+            action="pipeline1_completed",
+            resource_type="job",
+            resource_id=job_id,
+            details={"leads_count": len(verified_leads), "retries": (harness_out.get("agentic_audit") or {}).get("retries_executed", 0)},
+        )
+        update_job_status(job_id, 'completed', 100, f'✅ Pipeline 1 Complete! Found {len(verified_leads)} verified business-bringing prospects', formatted_results)
+
     except Exception as e:
         error_msg = f"Pipeline 1 Error: {str(e)}\n{traceback.format_exc()}"
         logger.error(error_msg)
         update_job_status(job_id, 'failed', 0, '❌ Pipeline 1 failed', error=error_msg)
 
+
 def run_pipeline2_background(job_id: str, config: dict, user_id: int):
-    """Background task for Pipeline 2 Volume"""
+    """Background task for Pipeline 2 Volume wired through closed-loop AgenticRevenueHarness."""
     try:
         update_job_status(job_id, 'running', 0, '🚀 Starting Pipeline 2 Volume...')
-        
-        # Import pipeline2 runner dynamically
+
         runner_path = Path(__file__).parent.parent / 'backend' / 'app' / 'pipeline2' / 'pipeline2_runner.py'
         spec = importlib.util.spec_from_file_location('pipeline2_runner', runner_path)
         runner_module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner_module)
         run_pipeline2 = runner_module.run_pipeline2
-        
-        update_job_status(job_id, 'running', 20, '🔍 Searching Apollo for volume leads...')
-        
+
         icp_inputs = {
             'domains': config['domains'],
             'titles': config['titles'],
@@ -2942,39 +3146,27 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
             'num_leads': config['num_leads'],
             'verify_intent': config.get('verify_intent', False)
         }
-        # Add optional topic if provided
         if config.get('topic'):
             icp_inputs['topic'] = config['topic']
-        
-        # Run async function in thread
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        result = loop.run_until_complete(run_pipeline2(icp_inputs))
-        loop.close()
-        if result.get('status') == 'auth_error':
-            error_msg = result.get('error') or 'Apollo authentication failed'
-            update_job_status(job_id, 'failed', 0, f'Pipeline 2 failed: {error_msg}', error=error_msg)
-            return
-        if result.get('status') in {'error', 'failed'}:
-            error_msg = result.get('error') or 'Pipeline 2 did not return leads'
-            update_job_status(job_id, 'failed', 0, f'Pipeline 2 failed: {error_msg}', error=error_msg)
-            return
-        
-        update_job_status(job_id, 'running', 80, '✅ Processing results...')
-        
-        # Format results
-        leads_data = result.get('leads', [])
-        formatted_results = {
-            'pipeline': 'pipeline2_volume',
-            'total_leads': len(leads_data),
-            'statistics': result.get('stats', {}),
-            'leads': [{
+
+        def _p2_executor(refined_icp: Dict[str, Any], attempt: int) -> Dict[str, Any]:
+            pct = 25 if attempt == 0 else 55
+            msg = '🔍 Searching Apollo for volume leads...' if attempt == 0 else '♻️ Self-healing retry with refined ICP parameters...'
+            update_job_status(job_id, 'running', pct, msg)
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            result = loop.run_until_complete(run_pipeline2(refined_icp))
+            loop.close()
+            if result.get('status') in {'auth_error', 'error', 'failed'}:
+                return {'status': result.get('status'), 'error': result.get('error') or 'Pipeline 2 did not return leads', 'leads': []}
+            leads_data = result.get('leads', []) or []
+            flat = [{
                 'name': (getattr(lead.decision_maker, 'name', None) if hasattr(lead, 'decision_maker') else lead.get('name')) or 'N/A',
                 'title': (getattr(lead.decision_maker, 'title', None) if hasattr(lead, 'decision_maker') else lead.get('title')) or 'N/A',
                 'company': (
-                    lead.company_name if hasattr(lead, 'company_name') 
+                    lead.company_name if hasattr(lead, 'company_name')
                     else (
-                        lead.get('company', {}).get('name') if isinstance(lead.get('company'), dict) 
+                        lead.get('company', {}).get('name') if isinstance(lead.get('company'), dict)
                         else lead.get('company')
                     )
                 ) or 'N/A',
@@ -2985,7 +3177,7 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
                 'email': (getattr(lead.decision_maker, 'email', None) if hasattr(lead, 'decision_maker') else lead.get('email')) or 'N/A',
                 'linkedin_url': (getattr(lead.decision_maker, 'linkedin_url', None) if hasattr(lead, 'decision_maker') else lead.get('linkedin_url')) or '',
                 'industry': (
-                    lead.industry if hasattr(lead, 'industry') 
+                    lead.industry if hasattr(lead, 'industry')
                     else (
                         lead.get('company', {}).get('industry') if isinstance(lead.get('company'), dict)
                         else lead.get('industry')
@@ -2995,6 +3187,7 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
                     lead.get('company', {}).get('size') if isinstance(lead, dict) and isinstance(lead.get('company'), dict)
                     else (lead.get('company_size') if isinstance(lead, dict) else '')
                 ) or '',
+                'location': lead.get('location') if isinstance(lead, dict) else None,
                 'confidence_score': lead.get('confidence_score', 0) if isinstance(lead, dict) else 0,
                 'intent_verified': lead.get('intent_verified', False) if isinstance(lead, dict) else False,
                 'intent_score': lead.get('intent_score', 0) if isinstance(lead, dict) else 0,
@@ -3008,53 +3201,82 @@ def run_pipeline2_background(job_id: str, config: dict, user_id: int):
                 'revenue_readiness_score': lead.get('revenue_readiness_score', 0) if isinstance(lead, dict) else 0,
                 'revenue_tier': (lead.get('revenue_tier') if isinstance(lead, dict) else None) or 'GOLD',
                 'account_penetration_status': (lead.get('account_penetration_status') if isinstance(lead, dict) else None) or 'SINGLE_THREADED_TARGET'
-            } for lead in leads_data],
-            'accounts': result.get('accounts', [])
+            } for lead in leads_data]
+            return {
+                'status': 'completed',
+                'statistics': result.get('stats', {}),
+                'accounts': result.get('accounts', []),
+                'leads': flat,
+            }
+
+        harness = AgenticRevenueHarness(
+            max_retries=1,
+            verify_live_dns=os.getenv("VERIFY_LIVE_DNS", "false").lower() in {"1", "true", "yes"},
+        )
+        harness_out = harness.run(
+            pipeline_type="pipeline2",
+            icp_config=icp_inputs,
+            executor_fn=_p2_executor,
+            user_id=user_id,
+        )
+        if harness_out.get('status') in {'auth_error', 'error', 'failed'}:
+            error_msg = harness_out.get('error') or 'Pipeline 2 did not return leads'
+            update_job_status(job_id, 'failed', 0, f'Pipeline 2 failed: {error_msg}', error=error_msg)
+            return
+
+        update_job_status(job_id, 'running', 85, '✅ Verifying quality & generating Deal Briefs...')
+        verified_leads = harness_out.get('leads', []) or []
+        formatted_results = {
+            'pipeline': 'pipeline2_volume',
+            'total_leads': len(verified_leads),
+            'statistics': harness_out.get('statistics', {}),
+            'accounts': harness_out.get('accounts', []),
+            'refined_icp': harness_out.get('refined_icp', {}),
+            'agentic_audit': harness_out.get('agentic_audit', {}),
+            'telemetry': harness_out.get('telemetry', {}),
+            'leads': verified_leads,
         }
-        
-        update_job_status(job_id, 'completed', 100, f'✅ Pipeline 2 Complete! Found {len(leads_data)} leads', formatted_results)
+        formatted_results = attach_revenue_intelligence(formatted_results, icp_config=config)
+        try:
+            if verified_leads:
+                reserve_leads_after_pipeline(str(user_id), verified_leads, icp_params=config, pipeline_source="pipeline2")
+        except Exception as res_err:
+            logger.debug(f"Lead reservation skipped on P2: {res_err}")
+
+        app_governance.record_api_usage(user_id=user_id, endpoint="pipeline2_complete", cost=0.0)
+        app_governance.log_governance_event(
+            user_id=user_id,
+            action="pipeline2_completed",
+            resource_type="job",
+            resource_id=job_id,
+            details={"leads_count": len(verified_leads), "retries": (harness_out.get("agentic_audit") or {}).get("retries_executed", 0)},
+        )
+        update_job_status(job_id, 'completed', 100, f'✅ Pipeline 2 Complete! Found {len(verified_leads)} verified leads', formatted_results)
     except Exception as e:
         error_msg = f"Pipeline 2 Error: {str(e)}\n{traceback.format_exc()}"
         logger.error(error_msg)
         update_job_status(job_id, 'failed', 0, '❌ Pipeline 2 failed', error=error_msg)
 
+
 def run_pipeline3_background(job_id: str, config: dict, user_id: int):
-    """Background task for Pipeline 3 Intent"""
+    """Background task for Pipeline 3 Intent wired through closed-loop AgenticRevenueHarness."""
     try:
         update_job_status(job_id, 'running', 0, '🚀 Starting Pipeline 3 Intent Discovery...')
-        
-        # Import pipeline3 runner dynamically
-        update_job_status(job_id, 'running', 5, 'Loading Pipeline 3 runner...')
+
         runner_path = Path(__file__).parent.parent / 'backend' / 'app' / 'pipeline3' / 'pipeline_runner.py'
         spec = importlib.util.spec_from_file_location('pipeline3_runner', runner_path)
         runner_module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(runner_module)
         run_pipeline = runner_module.run_pipeline
-        
-        update_job_status(job_id, 'running', 10, '🤖 Generating intent queries...')
-        
+
         icp_inputs = {
             'topic': config['topic'],
             'domains': config['domains'],
             'titles': config['titles'],
             'locations': config['locations']
         }
-        
-        # Add optional num_leads limit if provided (for cost control)
         if config.get('num_leads'):
             icp_inputs['num_leads'] = config['num_leads']
-        
-        update_job_status(job_id, 'running', 30, 'Collecting LinkedIn intent signals via Apify/SerpAPI...')
-
-        # Run pipeline
-        result = run_pipeline(icp_inputs)
-        
-        update_job_status(job_id, 'running', 90, '✅ Processing results...')
-        
-        result_details = result.get('results') or {}
-        result_leads = result.get('leads') or result_details.get('leads') or []
-        search_coverage = result.get('search_coverage') or {}
-        engagement_breakdown = result_details.get('engagement_breakdown') or {}
 
         def _has_p3_value(value):
             text = str(value or "").strip()
@@ -3070,37 +3292,29 @@ def run_pipeline3_background(job_id: str, config: dict, user_id: int):
                 return _has_p3_value(lead.get("name")) and _has_p3_value(lead.get("company")) and (has_email or has_profile)
             return _has_p3_value(lead.get("name")) and has_profile and (has_email or has_context)
 
-        review_signals = result.get("review_signals") or []
-        non_ready_leads = [lead for lead in result_leads if not _p3_contact_ready(lead)]
-        if non_ready_leads:
-            review_signals.extend(non_ready_leads)
-        result_leads = [lead for lead in result_leads if _p3_contact_ready(lead)]
+        def _p3_executor(refined_icp: Dict[str, Any], attempt: int) -> Dict[str, Any]:
+            pct = 30 if attempt == 0 else 60
+            msg = 'Collecting LinkedIn intent signals via Apify/SerpAPI...' if attempt == 0 else '♻️ Self-healing retry switching fallback collector / refined scope...'
+            update_job_status(job_id, 'running', pct, msg)
+            result = run_pipeline(refined_icp)
+            result_details = result.get('results') or {}
+            raw_leads = result.get('leads') or result_details.get('leads') or []
+            search_coverage = result.get('search_coverage') or {}
+            engagement_breakdown = result_details.get('engagement_breakdown') or {}
 
-        # Format results based on pipeline3 output structure
-        formatted_results = {
-            'pipeline': 'pipeline3_intent',
-            'status': result.get('status', 'completed'),
-            'summary': result.get('summary', 'Results ready'),
-            'statistics': {
-                'posts_found': result.get('phase1_posts_count', search_coverage.get('posts_scanned', 0)),
-                'commenters_found': result.get('phase2_commenters_count', engagement_breakdown.get('commenters', 0)),
-                'authors_found': result.get('phase1_authors_count', engagement_breakdown.get('authors', 0)),
-                'total_leads': len(result_leads),
-                'with_email': result_details.get('with_email', sum(1 for lead in result_leads if lead.get('email'))),
-                'collector': search_coverage.get('collector'),
-                'review_signals': len(review_signals),
-            },
-            'leads': []
-        }
-        
-        # Extract leads from result
-        if result_leads:
-            formatted_results['leads'] = [{
+            review_signals = list(result.get("review_signals") or [])
+            non_ready = [lead for lead in raw_leads if not _p3_contact_ready(lead)]
+            if non_ready:
+                review_signals.extend(non_ready)
+            ready_leads = [lead for lead in raw_leads if _p3_contact_ready(lead)]
+
+            flat = [{
                 'name': lead.get('name', 'N/A'),
                 'title': lead.get('title', 'N/A'),
                 'company': lead.get('company', 'N/A'),
                 'email': lead.get('email', 'N/A'),
                 'linkedin_url': lead.get('linkedin_url', 'N/A'),
+                'location': lead.get('location') or '',
                 'intent_score': lead.get('intent_score', 0),
                 'fit_score': lead.get('fit_score', 0),
                 'revenue_score': lead.get('revenue_score', 0),
@@ -3109,7 +3323,8 @@ def run_pipeline3_background(job_id: str, config: dict, user_id: int):
                 'next_best_action': lead.get('next_best_action') or lead.get('recommended_action', ''),
                 'unified_lead_id': lead.get('unified_lead_id', ''),
                 'engagement_type': lead.get('engagement_type', 'N/A'),
-                'signals_found': '; '.join(lead.get('signals_found', [])),
+                'signals_found': '; '.join(lead.get('signals_found', [])) if isinstance(lead.get('signals_found'), list) else str(lead.get('signals_found') or ''),
+                'signal_date': lead.get('post_date') or lead.get('published_at') or lead.get('signal_date') or None,
                 'lead_quality': lead.get('lead_quality') or lead.get('intent_level') or 'INTENT',
                 'lead_status': lead.get('lead_status') or lead.get('lead_quality') or lead.get('intent_level') or 'INTENT',
                 'intent_attribution': lead.get('intent_attribution', ''),
@@ -3127,33 +3342,123 @@ def run_pipeline3_background(job_id: str, config: dict, user_id: int):
                 'already_seen': lead.get('already_seen', False),
                 'enrichment_status': lead.get('enrichment_status', ''),
                 'evidence_url': lead.get('source_post', '')
-            } for lead in result_leads]
-        
-        # Include raw phase data if available
-        if 'phase1_posts' in result:
-            formatted_results['phase1_posts'] = result['phase1_posts']
-        if 'phase2_commenters' in result:
-            formatted_results['phase2_commenters'] = result['phase2_commenters']
+            } for lead in ready_leads]
+
+            return {
+                'status': result.get('status', 'completed'),
+                'summary': result.get('summary', 'Results ready'),
+                'search_coverage': search_coverage,
+                'engagement_breakdown': engagement_breakdown,
+                'phase1_posts_count': result.get('phase1_posts_count', search_coverage.get('posts_scanned', 0)),
+                'phase2_commenters_count': result.get('phase2_commenters_count', engagement_breakdown.get('commenters', 0)),
+                'phase1_authors_count': result.get('phase1_authors_count', engagement_breakdown.get('authors', 0)),
+                'phase1_posts': result.get('phase1_posts'),
+                'phase2_commenters': result.get('phase2_commenters'),
+                'review_signals': review_signals,
+                'leads': flat,
+            }
+
+        harness = AgenticRevenueHarness(
+            max_retries=1,
+            verify_live_dns=os.getenv("VERIFY_LIVE_DNS", "false").lower() in {"1", "true", "yes"},
+        )
+        harness_out = harness.run(
+            pipeline_type="pipeline3",
+            icp_config=icp_inputs,
+            executor_fn=_p3_executor,
+            user_id=user_id,
+        )
+        update_job_status(job_id, 'running', 90, '✅ Verifying freshness & building Business-Bringing Deal Briefs...')
+        verified_leads = harness_out.get('leads', []) or []
+        review_signals = harness_out.get('review_signals') or []
+        search_coverage = harness_out.get('search_coverage') or {}
+
+        formatted_results = {
+            'pipeline': 'pipeline3_intent',
+            'status': harness_out.get('status', 'completed'),
+            'summary': harness_out.get('summary', 'Results ready'),
+            'statistics': {
+                'posts_found': harness_out.get('phase1_posts_count', 0),
+                'commenters_found': harness_out.get('phase2_commenters_count', 0),
+                'authors_found': harness_out.get('phase1_authors_count', 0),
+                'total_leads': len(verified_leads),
+                'with_email': sum(1 for lead in verified_leads if '@' in str(lead.get('email') or '')),
+                'collector': search_coverage.get('collector'),
+                'review_signals': len(review_signals),
+            },
+            'refined_icp': harness_out.get('refined_icp', {}),
+            'agentic_audit': harness_out.get('agentic_audit', {}),
+            'telemetry': harness_out.get('telemetry', {}),
+            'leads': verified_leads,
+        }
+        if harness_out.get('phase1_posts') is not None:
+            formatted_results['phase1_posts'] = harness_out['phase1_posts']
+        if harness_out.get('phase2_commenters') is not None:
+            formatted_results['phase2_commenters'] = harness_out['phase2_commenters']
         if review_signals:
             formatted_results['review_signals'] = review_signals
             formatted_results['review_signals_count'] = len(review_signals)
-        
+
         formatted_results = attach_revenue_intelligence(formatted_results, icp_config=config)
+        try:
+            if verified_leads:
+                reserve_leads_after_pipeline(str(user_id), verified_leads, icp_params=config, pipeline_source="pipeline3")
+        except Exception as res_err:
+            logger.debug(f"Lead reservation skipped on P3: {res_err}")
+
+        app_governance.record_api_usage(user_id=user_id, endpoint="pipeline3_complete", cost=0.0)
+        app_governance.log_governance_event(
+            user_id=user_id,
+            action="pipeline3_completed",
+            resource_type="job",
+            resource_id=job_id,
+            details={"leads_count": len(verified_leads), "retries": (harness_out.get("agentic_audit") or {}).get("retries_executed", 0)},
+        )
         total_leads = len(formatted_results['leads'])
-        update_job_status(job_id, 'completed', 100, f'✅ Pipeline 3 Complete! Found {total_leads} intent-based leads', formatted_results)
-        
+        update_job_status(job_id, 'completed', 100, f'✅ Pipeline 3 Complete! Found {total_leads} intent-based business-bringing prospects', formatted_results)
+
     except Exception as e:
         error_msg = f"Pipeline 3 Error: {str(e)}\n{traceback.format_exc()}"
         logger.error(error_msg)
         update_job_status(job_id, 'failed', 0, '❌ Pipeline 3 failed', error=error_msg)
 
+def _apply_pipeline_guards(user: Dict[str, Any], pipeline_key: str, http_request: Optional[Request] = None) -> None:
+    """Enforce rate limiting, concurrent job ceiling, and usage ledger accounting."""
+    allowed, retry_after = app_security.rate_limiter.check(
+        f"pipeline:{user['id']}", limit=20, window_seconds=600
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Pipeline trigger rate limit reached. Wait briefly before starting another run.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    max_jobs = int(os.getenv("MAX_CONCURRENT_PIPELINE_JOBS", "5"))
+    can_run, active_count = app_governance.check_concurrent_pipeline_jobs(user["id"], max_active=max_jobs)
+    if not can_run:
+        raise HTTPException(
+            status_code=429,
+            detail=f"You already have {active_count} active pipeline jobs running (limit {max_jobs}). Please wait for completion.",
+        )
+    app_governance.record_api_usage(user_id=user["id"], endpoint=f"pipeline_start:{pipeline_key}", cost=0.0)
+    app_governance.log_governance_event(
+        user_id=user["id"],
+        action="pipeline_started",
+        resource_type="pipeline",
+        resource_id=pipeline_key,
+        request_id=getattr(getattr(http_request, "state", None), "request_id", "") if http_request else "",
+    )
+
+
 @app.post("/api/pipeline/verified", response_model=PipelineJobResponse)
 async def execute_pipeline1(
     config: Pipeline1Config,
+    http_request: Request,
     user: Dict = Depends(get_current_user)
 ):
     """Execute Pipeline 1 Verified - Quality leads with email verification"""
     try:
+        _apply_pipeline_guards(user, "pipeline1", http_request)
         config_data = config.dict()
         config_data['titles'] = normalize_title_list(config_data.get('titles'))
 
@@ -3184,6 +3489,8 @@ async def execute_pipeline1(
             message='Pipeline 1 Verified started. Check status for updates.'
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Execute Pipeline 1 error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -3191,12 +3498,14 @@ async def execute_pipeline1(
 @app.post("/api/pipeline/volume", response_model=PipelineJobResponse)
 async def execute_pipeline2(
     config: Pipeline2Config,
+    http_request: Request,
     user: Dict = Depends(get_current_user)
 ):
     """Execute Pipeline 2 Volume - Apollo direct search for high volume"""
     try:
         if config.verify_intent and not (config.topic or "").strip():
             raise HTTPException(status_code=400, detail="Topic is required when Pipeline 2 intent verification is enabled")
+        _apply_pipeline_guards(user, "pipeline2_volume", http_request)
 
         # Generate unique job ID
         job_id = f"p2_{uuid.uuid4().hex[:12]}"
@@ -3234,6 +3543,7 @@ async def execute_pipeline2(
 @app.post("/api/pipeline/intent", response_model=PipelineJobResponse)
 async def execute_pipeline3(
     config: Pipeline3Config,
+    http_request: Request,
     user: Dict = Depends(get_current_user)
 ):
     """Execute Pipeline 3 Intent - Intent-based discovery via LinkedIn engagement"""
@@ -3245,6 +3555,7 @@ async def execute_pipeline3(
                 status_code=403,
                 detail="Pipeline 3 requires BETA tier or higher. Please upgrade your subscription."
             )
+        _apply_pipeline_guards(user, "pipeline3_intent", http_request)
         
         # Generate unique job ID
         job_id = f"p3_{uuid.uuid4().hex[:12]}"
@@ -3283,6 +3594,7 @@ async def execute_pipeline3(
 @app.post("/api/leads/discover", response_model=PipelineJobResponse)
 async def discover_company_aware_leads(
     request: LeadDiscoveryRequest,
+    http_request: Request,
     user: Dict = Depends(get_current_user)
 ):
     """DOCX-compatible discovery endpoint backed by the existing three pipelines."""
@@ -3297,6 +3609,7 @@ async def discover_company_aware_leads(
                     titles=request.titles,
                     num_companies=max(1, min(int(request.num_companies or request.num_leads or 5), 10)),
                 ),
+                http_request=http_request,
                 user=user,
             )
         if pipeline_type in {"volume", "pipeline2", "apollo"}:
@@ -3309,6 +3622,7 @@ async def discover_company_aware_leads(
                     num_leads=max(50, min(int(request.num_leads or 100), 500)),
                     verify_intent=request.verify_intent,
                 ),
+                http_request=http_request,
                 user=user,
             )
         if pipeline_type in {"intent", "pipeline3", "linkedin"}:
@@ -3323,6 +3637,7 @@ async def discover_company_aware_leads(
                     titles=request.titles,
                     num_leads=requested_leads,
                 ),
+                http_request=http_request,
                 user=user,
             )
         raise HTTPException(status_code=400, detail="pipeline_type must be verified, volume, or intent")
@@ -3575,12 +3890,17 @@ async def list_company_profiles(
     limit: int = 50,
     user: Dict = Depends(get_current_user)
 ):
-    """List canonical company profiles generated by pipeline runs."""
+    """List canonical company profiles generated by the tenant's pipeline runs."""
     try:
         store = CompanyIntelligenceStore()
+        companies = (
+            store.list_profiles(limit=limit)
+            if user.get("role") == "admin"
+            else store.list_profiles_for_user(user["id"], limit=limit)
+        )
         return {
             "status": "success",
-            "companies": store.list_profiles(limit=limit),
+            "companies": companies,
         }
     except Exception as e:
         logger.error(f"List company profiles error: {e}")
@@ -3629,6 +3949,15 @@ async def research_company_profile(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _assert_company_access(store: CompanyIntelligenceStore, company_id: str, user: Dict[str, Any]) -> Dict[str, Any]:
+    if user.get("role") != "admin" and not store.user_has_access(company_id, user["id"]):
+        raise HTTPException(status_code=404, detail="Company profile not found")
+    profile = store.get_profile(company_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Company profile not found")
+    return profile
+
+
 @app.get("/api/companies/{company_id}")
 async def get_company_profile(
     company_id: str,
@@ -3636,9 +3965,8 @@ async def get_company_profile(
 ):
     """Return a rich company profile with signals, contacts, sources, and classifications."""
     try:
-        profile = CompanyIntelligenceStore().get_profile(company_id)
-        if not profile:
-            raise HTTPException(status_code=404, detail="Company profile not found")
+        store = CompanyIntelligenceStore()
+        profile = _assert_company_access(store, company_id, user)
         return {
             "status": "success",
             "company": profile,
@@ -3658,9 +3986,7 @@ async def refresh_company_profile(
     """Refresh a company profile from currently stored evidence."""
     try:
         store = CompanyIntelligenceStore()
-        profile = store.get_profile(company_id)
-        if not profile:
-            raise HTTPException(status_code=404, detail="Company profile not found")
+        profile = _assert_company_access(store, company_id, user)
         signal_text = " ".join(
             str(signal.get("description") or "")
             for signal in profile.get("signals") or []
@@ -3700,9 +4026,7 @@ async def get_company_signals(
     user: Dict = Depends(get_current_user)
 ):
     """Return company-level intent and activity signals."""
-    profile = CompanyIntelligenceStore().get_profile(company_id)
-    if not profile:
-        raise HTTPException(status_code=404, detail="Company profile not found")
+    profile = _assert_company_access(CompanyIntelligenceStore(), company_id, user)
     return {
         "status": "success",
         "company_id": company_id,
@@ -3716,9 +4040,7 @@ async def get_company_contacts(
     user: Dict = Depends(get_current_user)
 ):
     """Return contacts associated with a company profile."""
-    profile = CompanyIntelligenceStore().get_profile(company_id)
-    if not profile:
-        raise HTTPException(status_code=404, detail="Company profile not found")
+    profile = _assert_company_access(CompanyIntelligenceStore(), company_id, user)
     return {
         "status": "success",
         "company_id": company_id,
@@ -4628,8 +4950,46 @@ def _dispatch_cadence_email(
     body: str,
     user_id: int,
     allow_simulation: bool = True,
+    bypass_quota: bool = False,
 ) -> Dict[str, Any]:
     """Dispatch email via the customer's configured email provider (Gmail, SMTP, SendGrid, or Company Domain)."""
+    suppressed, sup_reason = app_governance.is_email_suppressed(to_email, user_id=user_id)
+    if suppressed:
+        app_governance.log_governance_event(
+            user_id=user_id,
+            action="email_blocked_suppressed",
+            resource_type="email",
+            resource_id=to_email,
+            outcome="blocked",
+            details={"reason": sup_reason},
+        )
+        return {
+            "success": False,
+            "provider": "suppression_guard",
+            "status": "suppressed",
+            "error": f"Recipient is on the Do-Not-Contact suppression list ({sup_reason})",
+        }
+
+    if not bypass_quota:
+        try:
+            app_governance.check_send_quota_or_raise(user_id, count=1)
+        except PermissionError as quota_err:
+            app_governance.log_governance_event(
+                user_id=user_id,
+                action="email_blocked_quota",
+                resource_type="email",
+                resource_id=to_email,
+                outcome="blocked",
+                details={"error": str(quota_err)},
+            )
+            return {
+                "success": False,
+                "provider": "quota_guard",
+                "status": "quota_exceeded",
+                "error": str(quota_err),
+            }
+
+    safe_subject = re.sub(r"[\r\n]+", " ", str(subject or "")).strip()[:200]
     configured_error = None
     try:
         conn = sqlite3.connect(USERS_DB_PATH)
@@ -4644,10 +5004,8 @@ def _dispatch_cadence_email(
             provider = (settings_row["provider"] or "").lower()
             from_email = (settings_row["from_email"] or "").strip()
             from_name = (settings_row["from_name"] or "Sales Team").strip()
-            try:
-                cfg = json.loads(settings_row["config"] or "{}") if settings_row["config"] else {}
-            except Exception:
-                cfg = {}
+            cfg = _decrypt_email_config(settings_row["config"])
+            unsubscribe_hdr = f"<mailto:{from_email}?subject=unsubscribe>" if from_email else ""
 
             if email_mode == "company_domain":
                 key = os.getenv("COMPANY_SENDGRID_API_KEY")
@@ -4659,12 +5017,18 @@ def _dispatch_cadence_email(
                         json={
                             "personalizations": [{"to": [{"email": to_email}]}],
                             "from": {"email": from_email, "name": from_name},
-                            "subject": subject,
+                            "subject": safe_subject,
+                            "headers": {"List-Unsubscribe": unsubscribe_hdr} if unsubscribe_hdr else {},
                             "content": [{"type": "text/plain", "value": body}],
                         },
                         timeout=15,
                     )
                     if r.status_code in [200, 202]:
+                        app_governance.record_api_usage(user_id=user_id, endpoint="email_send", cost=0.0)
+                        try:
+                            subscription_manager.track_email_usage(user_id, 1)
+                        except Exception:
+                            pass
                         return {"success": True, "provider": "company_sendgrid", "status": "sent", "simulated": False}
                     configured_error = f"SendGrid HTTP {r.status_code}: {r.text[:200]}"
                 else:
@@ -4678,12 +5042,18 @@ def _dispatch_cadence_email(
                     json={
                         "personalizations": [{"to": [{"email": to_email}]}],
                         "from": {"email": from_email, "name": from_name},
-                        "subject": subject,
+                        "subject": safe_subject,
+                        "headers": {"List-Unsubscribe": unsubscribe_hdr} if unsubscribe_hdr else {},
                         "content": [{"type": "text/plain", "value": body}],
                     },
                     timeout=15,
                 )
                 if r.status_code in [200, 202]:
+                    app_governance.record_api_usage(user_id=user_id, endpoint="email_send", cost=0.0)
+                    try:
+                        subscription_manager.track_email_usage(user_id, 1)
+                    except Exception:
+                        pass
                     return {"success": True, "provider": "sendgrid", "status": "sent", "simulated": False}
                 configured_error = f"SendGrid HTTP {r.status_code}: {r.text[:200]}"
 
@@ -4691,13 +5061,20 @@ def _dispatch_cadence_email(
                 import smtplib
                 from email.mime.text import MIMEText
                 msg = MIMEText(body, "plain", "utf-8")
-                msg["Subject"] = subject
+                msg["Subject"] = safe_subject
                 msg["From"] = f"{from_name} <{from_email}>" if from_name else from_email
                 msg["To"] = to_email
+                if unsubscribe_hdr:
+                    msg["List-Unsubscribe"] = unsubscribe_hdr
                 with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
                     server.starttls()
                     server.login(from_email, cfg["gmail_app_password"])
                     server.send_message(msg)
+                app_governance.record_api_usage(user_id=user_id, endpoint="email_send", cost=0.0)
+                try:
+                    subscription_manager.track_email_usage(user_id, 1)
+                except Exception:
+                    pass
                 return {"success": True, "provider": "gmail_smtp", "status": "sent", "simulated": False}
 
             elif (provider == "smtp" or email_mode == "custom_smtp") and cfg.get("smtp_host"):
@@ -4707,9 +5084,11 @@ def _dispatch_cadence_email(
                 smtp_user = (cfg.get("smtp_username") or from_email or "").strip()
                 smtp_pass = cfg.get("smtp_password") or ""
                 msg = MIMEText(body, "plain", "utf-8")
-                msg["Subject"] = subject
+                msg["Subject"] = safe_subject
                 msg["From"] = f"{from_name} <{from_email or smtp_user}>"
                 msg["To"] = to_email
+                if unsubscribe_hdr:
+                    msg["List-Unsubscribe"] = unsubscribe_hdr
                 if smtp_port == 465:
                     with smtplib.SMTP_SSL(cfg["smtp_host"], smtp_port, timeout=20) as server:
                         if smtp_user and smtp_pass:
@@ -4721,6 +5100,11 @@ def _dispatch_cadence_email(
                         if smtp_user and smtp_pass:
                             server.login(smtp_user, smtp_pass)
                         server.send_message(msg)
+                app_governance.record_api_usage(user_id=user_id, endpoint="email_send", cost=0.0)
+                try:
+                    subscription_manager.track_email_usage(user_id, 1)
+                except Exception:
+                    pass
                 return {"success": True, "provider": "custom_smtp", "status": "sent", "simulated": False}
             else:
                 configured_error = "Email provider selected but credentials are incomplete. Please update Settings > Email."
@@ -4733,7 +5117,7 @@ def _dispatch_cadence_email(
     if not allow_simulation:
         return {"success": False, "provider": "unconfigured", "status": "failed", "error": configured_error or "Email provider not configured"}
 
-    logger.info(f"Cadence email simulated (no live email credentials) for {to_email}: {subject}")
+    logger.info(f"Cadence email simulated (no live email credentials) for {to_email}: {safe_subject}")
     return {
         "success": True,
         "provider": "simulated_local",
@@ -4762,6 +5146,7 @@ async def test_email_connection(
         ),
         user_id=current_user["id"],
         allow_simulation=False,
+        bypass_quota=True,
     )
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Email test failed")
@@ -4818,6 +5203,13 @@ async def send_lead_and_enroll_cadence(
         body=request.body,
         user_id=current_user["id"]
     )
+    if not send_res.get("success"):
+        status_tag = send_res.get("status")
+        if status_tag == "suppressed":
+            raise HTTPException(status_code=403, detail=send_res.get("error") or "Recipient suppressed")
+        if status_tag == "quota_exceeded":
+            raise HTTPException(status_code=429, detail=send_res.get("error") or "Sending quota reached")
+        raise HTTPException(status_code=400, detail=send_res.get("error") or "Email dispatch failed")
     
     enrollment = cadence_engine.enroll_lead_in_cadence(
         user_id=current_user["id"],
@@ -4882,9 +5274,89 @@ async def record_cadence_conversion(
         outcome=request.outcome,
         meeting_time=request.meeting_time or "",
         notes=request.notes or "",
+        user_id=current_user["id"],
     )
     return res
 
+
+# ==================== GOVERNANCE, SUPPRESSION & OBSERVABILITY ENDPOINTS ====================
+
+class SuppressionRequest(BaseModel):
+    email: EmailStr
+    reason: Optional[str] = "manual_dnc"
+
+
+@app.get("/api/governance/suppressions")
+async def get_suppressions(
+    limit: int = 100,
+    current_user: Dict = Depends(get_current_user),
+):
+    """List Do-Not-Contact / unsubscribed emails active for this customer."""
+    items = app_governance.list_suppressions(current_user["id"], limit=limit)
+    return {"status": "success", "suppressions": items, "total": len(items)}
+
+
+@app.post("/api/governance/suppressions")
+async def create_suppression(
+    request: SuppressionRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    """Add an email address to the customer's Do-Not-Contact suppression list."""
+    entry = app_governance.add_suppression(
+        email=str(request.email),
+        user_id=current_user["id"],
+        reason=(request.reason or "manual_dnc").strip(),
+        source="manual_ui",
+    )
+    return {"status": "success", "suppression": entry}
+
+
+@app.delete("/api/governance/suppressions")
+async def delete_suppression(
+    email: str,
+    current_user: Dict = Depends(get_current_user),
+):
+    """Remove a tenant-level Do-Not-Contact suppression entry."""
+    deleted = app_governance.remove_suppression(email=email, user_id=current_user["id"])
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Suppression entry not found for your account")
+    return {"status": "success", "removed": email}
+
+
+@app.get("/api/observability/summary")
+async def get_observability_summary(current_user: Dict = Depends(get_current_user)):
+    """Return customer-scoped quota usage, agentic verification defect metrics, and audit log events."""
+    return app_governance.get_user_observability_summary(current_user["id"])
+
+
+@app.get("/api/observability/system")
+async def get_system_observability(admin_user: Dict = Depends(require_admin)):
+    """[Admin] System readiness, storage headroom, and platform-wide database metrics."""
+    readiness = app_governance.system_readiness_snapshot(USERS_DB_PATH)
+    conn = sqlite3.connect(USERS_DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM users")
+    users_count = int(cursor.fetchone()[0])
+    cursor.execute("SELECT status, COUNT(*) FROM pipeline_jobs GROUP BY status")
+    jobs_by_status = {row[0]: row[1] for row in cursor.fetchall()}
+    cursor.execute("SELECT COUNT(*) FROM suppression_list")
+    suppressed_total = int(cursor.fetchone()[0])
+    conn.close()
+    return {
+        "status": "success",
+        "readiness": readiness,
+        "platform": {
+            "total_users": users_count,
+            "jobs_by_status": jobs_by_status,
+            "total_suppressions": suppressed_total,
+        },
+    }
+
+
+# Include subscription router BEFORE mounting StaticFiles("/") catch-all
+if subscription_router:
+    app.include_router(subscription_router, prefix="/api", tags=["subscription"])
+    logger.info("✅ Subscription routes included")
 
 # ==================== SERVE FRONTEND (OPTIONAL - For combined deployment) ====================
 

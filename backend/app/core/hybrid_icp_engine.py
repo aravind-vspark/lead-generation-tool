@@ -47,20 +47,22 @@ COMMON_INDUSTRY_PATTERNS = {
 
 # ── Scrape Website Context Safely ───────────────────────────────────────────
 
+from backend.app.core.security import safe_http_get, sanitize_untrusted_text, validate_safe_public_url
+
 def scrape_website_context(url: str, timeout: int = 4) -> Dict[str, Any]:
     """
     Safely extract lightweight domain proof and tech stack signals from a URL.
-    Handles pre-launch sites, 404s, and redirects gracefully without crashing.
+    Enforces SSRF validation and handles pre-launch sites, 404s, and redirects gracefully.
     """
     if not url or not url.strip():
         return {"scraped": False, "reason": "No URL provided"}
 
-    clean_url = url.strip()
-    if not clean_url.startswith(("http://", "https://")):
-        clean_url = "https://" + clean_url
+    is_safe, clean_url, reason = validate_safe_public_url(url)
+    if not is_safe:
+        logger.warning(f"Blocked unsafe URL in hybrid scraper ({url}): {reason}")
+        return {"scraped": False, "reason": f"Unsafe URL blocked: {reason}"}
 
     try:
-        import requests
         headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -68,22 +70,22 @@ def scrape_website_context(url: str, timeout: int = 4) -> Dict[str, Any]:
             ),
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         }
-        resp = requests.get(clean_url, headers=headers, timeout=timeout, allow_redirects=True)
+        resp = safe_http_get(clean_url, headers=headers, timeout=timeout)
         if resp.status_code >= 400:
             return {"scraped": False, "status_code": resp.status_code, "reason": f"HTTP {resp.status_code}"}
 
-        html = resp.text
+        html = resp.text[:250_000]
         # Extract title
         title_match = re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.IGNORECASE | re.DOTALL)
-        page_title = title_match.group(1).strip() if title_match else ""
+        page_title = sanitize_untrusted_text(title_match.group(1), max_len=120) if title_match else ""
 
         # Extract meta description
         meta_match = re.search(r'<meta[^>]*name=["\']description["\'][^>]*content=["\'](.*?)["\']', html, flags=re.IGNORECASE)
-        meta_desc = meta_match.group(1).strip() if meta_match else ""
+        meta_desc = sanitize_untrusted_text(meta_match.group(1), max_len=250) if meta_match else ""
 
         # Extract H1 headings
         h1_matches = re.findall(r"<h1[^>]*>(.*?)</h1>", html, flags=re.IGNORECASE | re.DOTALL)
-        h1_texts = [re.sub(r"<[^>]+>", "", h).strip() for h in h1_matches if h.strip()][:3]
+        h1_texts = [sanitize_untrusted_text(re.sub(r"<[^>]+>", "", h), max_len=120) for h in h1_matches if h.strip()][:3]
 
         # Detect tech keywords in page
         html_lower = html.lower()
@@ -94,8 +96,8 @@ def scrape_website_context(url: str, timeout: int = 4) -> Dict[str, Any]:
         return {
             "scraped": True,
             "domain": domain,
-            "page_title": page_title[:120],
-            "meta_description": meta_desc[:250],
+            "page_title": page_title,
+            "meta_description": meta_desc,
             "headlines": h1_texts,
             "detected_tech": detected_tech[:10],
         }
